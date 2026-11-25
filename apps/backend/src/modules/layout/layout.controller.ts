@@ -2,7 +2,13 @@ import { Controller, Get, Put, Post, Param, Body, Query } from '@nestjs/common';
 import { LayoutService } from './layout.service';
 import { Roles } from '../../common/roles.decorator';
 import { Public } from '../../common/public.decorator';
+import { CurrentUser } from '../../common/current-user.decorator';
 import { Role } from '@prisma/client';
+
+interface JwtPayload {
+  sub: string;
+  role: Role;
+}
 
 @Controller('v1')
 export class LayoutController {
@@ -33,14 +39,14 @@ export class LayoutController {
 
   @Put('admin/layout/:page')
   @Roles(Role.EDITOR, Role.ADMIN)
-  save(@Param('page') page: string, @Body() body: unknown) {
-    return this.layout.saveLayout(page, body);
+  save(@Param('page') page: string, @Body() body: unknown, @CurrentUser() user: JwtPayload) {
+    return this.layout.saveLayout(page, body, user.sub);
   }
 
   /** Pin a post at the front of a layout module (dedupe + drop overflow). */
   @Post('admin/layout/pin-front')
   @Roles(Role.EDITOR, Role.ADMIN)
-  pinFront(@Body() body: unknown) {
-    return this.layout.pinPostAtFront(body);
+  pinFront(@Body() body: unknown, @CurrentUser() user: JwtPayload) {
+    return this.layout.pinPostAtFront(body, user.sub);
   }
 }

@@ -4,6 +4,7 @@ import { adminGuard } from './guards/admin.guard';
 import { editorGuard } from './guards/editor.guard';
 import { editorialGuard } from './guards/editorial.guard';
 import { chiefEditorGuard } from './guards/chief-editor.guard';
+import { notAuthorGuard } from './guards/not-author.guard';
 
 export const routes: Routes = [
   {
@@ -76,6 +77,7 @@ export const routes: Routes = [
       },
       {
         path: 'notifications',
+        canActivate: [notAuthorGuard],
         loadComponent: () =>
           import('./pages/notifications-settings.component').then(
             (m) => m.NotificationsSettingsComponent,

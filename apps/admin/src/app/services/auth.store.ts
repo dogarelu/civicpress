@@ -20,6 +20,7 @@ export class AuthStore {
   isLoggedIn = computed(() => this._user() !== null);
   isEditor = computed(() => isEditorialRole(this._user()?.role));
   isAdmin = computed(() => this._user()?.role === 'ADMIN');
+  isAuthor = computed(() => this._user()?.role === 'AUTHOR');
   canManageCategories = computed(() => canManageSiteStructure(this._user()?.role));
   canManageLayouts = computed(() => canManageSiteStructure(this._user()?.role));
   canViewSettings = computed(() => canManageSiteStructure(this._user()?.role));

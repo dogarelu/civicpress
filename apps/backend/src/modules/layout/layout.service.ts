@@ -372,6 +372,37 @@ function videoColumnPinnedIds(config: PageLayoutConfig): string[] {
   return ids;
 }
 
+/** Draft articles selected in a video module are published when the layout is saved. */
+function videoModulePostIds(config: PageLayoutConfig): string[] {
+  const ids: string[] = [];
+  for (const mod of config.modules) {
+    if (mod.type !== 'video-list') continue;
+    for (const item of mod.options?.videoItems ?? []) {
+      if (item.postId) ids.push(item.postId);
+    }
+  }
+  for (const item of config.sidebar.videoItems ?? []) {
+    if (item.postId) ids.push(item.postId);
+  }
+  for (const entry of config.sidebar.blocks) {
+    if (!isSidebarFeaturedVideoEntry(entry)) continue;
+    const block = config.sidebar.featuredVideoBlocks?.[entry.id];
+    if ((block?.source ?? 'link') !== 'post' || !block?.postId) continue;
+    ids.push(block.postId);
+  }
+  return [...new Set(ids)];
+}
+
+/** Use the layout item URL when the linked article has the video only in its body. */
+function withFallbackVideoUrl(
+  post: PostSummary,
+  fallbackUrl: string | null | undefined,
+): PostSummary | null {
+  if (post.videoUrl?.trim()) return post;
+  if (!isHttpUrl(fallbackUrl)) return null;
+  return { ...post, videoUrl: fallbackUrl.trim() };
+}
+
 function isHttpUrl(value: string | null | undefined): value is string {
   if (!value?.trim()) return false;
   try {
@@ -809,7 +840,7 @@ export class LayoutService {
     return { home, category, article, posts };
   }
 
-  async saveLayout(page: string, config: unknown) {
+  async saveLayout(page: string, config: unknown, actorId?: string | null) {
     const pageId = LayoutPageIdSchema.safeParse(page);
     if (!pageId.success) throw new BadRequestException(`Unknown layout page: ${page}`);
 
@@ -880,6 +911,8 @@ export class LayoutService {
       }
     }
 
+    await this.publishVideoModuleDrafts(parsed.data, actorId ?? null);
+
     await this.prisma.pageLayout.upsert({
       where: { id: pageId.data },
       create: { id: pageId.data, config: parsed.data },
@@ -890,10 +923,55 @@ export class LayoutService {
   }
 
   /**
+   * Drafts pinned in the video module (list, sidebar videos, or “Modul video”)
+   * become published articles when the layout is saved.
+   */
+  private async publishVideoModuleDrafts(config: PageLayoutConfig, actorId: string | null) {
+    const ids = videoModulePostIds(config);
+    if (ids.length === 0) return;
+
+    const drafts = await this.prisma.post.findMany({
+      where: { id: { in: ids }, status: PostStatus.DRAFT, deletedAt: null },
+      select: {
+        id: true,
+        title: true,
+        excerpt: true,
+        contentHtml: true,
+        publishedAt: true,
+      },
+    });
+    if (drafts.length === 0) return;
+
+    const now = new Date();
+    for (const draft of drafts) {
+      await this.prisma.$transaction([
+        this.prisma.post.update({
+          where: { id: draft.id },
+          data: {
+            status: PostStatus.PUBLISHED,
+            publishedAt: draft.publishedAt ?? now,
+            ...(actorId ? { approvedById: actorId } : {}),
+          },
+        }),
+        this.prisma.revision.create({
+          data: {
+            postId: draft.id,
+            title: draft.title,
+            excerpt: draft.excerpt,
+            contentHtml: draft.contentHtml,
+            editorId: actorId,
+            message: 'Publicat la salvarea modulului video',
+          },
+        }),
+      ]);
+    }
+  }
+
+  /**
    * Pin a post at the front of a layout module's slot list (dedupe + drop overflow).
    * Used from the post editor when assigning an article to a named module.
    */
-  async pinPostAtFront(body: unknown) {
+  async pinPostAtFront(body: unknown, actorId?: string | null) {
     const parsed = PinPostAtFrontSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(`Invalid pin request: ${parsed.error.message}`);
@@ -985,7 +1063,7 @@ export class LayoutService {
       };
     }
 
-    await this.saveLayout(page, config);
+    await this.saveLayout(page, config, actorId);
     return { ok: true };
   }
 
@@ -1752,8 +1830,8 @@ export class LayoutService {
         for (const item of mod.options?.videoItems ?? []) {
           const postId = item.postId;
           if (!postId || !pinnedById.has(postId) || placed.has(postId)) continue;
-          const post = pinnedById.get(postId)!;
-          if (!post.videoUrl) continue;
+          const post = withFallbackVideoUrl(pinnedById.get(postId)!, item.url);
+          if (!post) continue;
           placed.add(post.id);
           usedIds.add(post.id);
           posts.push({ post, showDate: true, showAuthor: true });
@@ -1939,8 +2017,10 @@ export class LayoutService {
           const placed = new Set<string>();
           for (const item of videoItems) {
             if (!item.postId || placed.has(item.postId)) continue;
-            const post = pinnedById.get(item.postId);
-            if (!post?.videoUrl) continue;
+            const stored = pinnedById.get(item.postId);
+            if (!stored) continue;
+            const post = withFallbackVideoUrl(stored, item.url);
+            if (!post) continue;
             placed.add(post.id);
             usedIds.add(post.id);
             posts.push(post);
@@ -2206,8 +2286,9 @@ export class LayoutService {
           const posts: PostSummary[] = [];
           const videoItems: ResolvedSidebar['blocks'][number]['videoItems'] = [];
           if (blockConfig?.postId) {
-            const post = pinnedById.get(blockConfig.postId);
-            if (post?.videoUrl) {
+            const stored = pinnedById.get(blockConfig.postId);
+            const post = stored ? withFallbackVideoUrl(stored, blockConfig.url) : null;
+            if (post) {
               usedIds.add(post.id);
               posts.push(post);
             }

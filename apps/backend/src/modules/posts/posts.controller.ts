@@ -119,6 +119,13 @@ export class PostsController {
     return this.posts.getArticleReferences(ids.split(','));
   }
 
+  /** Article that already uses this video URL (field or body). Null when none. */
+  @Get('admin/posts/by-video')
+  async findPostByVideo(@Query('url') url = '') {
+    const post = await this.posts.findByVideoUrl(url);
+    return { post };
+  }
+
   @Get('admin/posts/:id')
   getPostAdmin(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
     return this.posts.getByIdAdmin(id, { sub: user.sub, role: user.role });

@@ -12,4 +12,5 @@ export * from './reading-time-utils.js';
 export * from './seo-utils.js';
 export * from './article-photo-utils.js';
 export * from './article-ref-utils.js';
+export * from './social-embed-utils.js';
 export * from './ticker-bars-utils.js';

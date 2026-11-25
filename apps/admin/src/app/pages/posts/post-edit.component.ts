@@ -255,37 +255,48 @@ function buildPlacementOptions(
               <label class="block text-sm font-medium text-gray-700 mb-1"
                 >Autor (text afișat)</label
               >
-              @if (pseudonyms().length > 0) {
-                <select
-                  [ngModel]="selectedPseudonym"
-                  (ngModelChange)="onPseudonymSelect($event)"
-                  name="selectedPseudonym"
-                  class="w-full mb-2 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+              @if (isAuthor()) {
+                <p
+                  class="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm text-gray-700"
                 >
-                  <option value="">— Alege pseudonim —</option>
-                  @for (p of pseudonyms(); track p) {
-                    <option [value]="p">{{ p }}</option>
-                  }
-                </select>
+                  {{ auth.user()?.displayName }}
+                </p>
+                <p class="mt-1 text-xs text-gray-400">
+                  Pseudonimul este cel al contului. Doar un administrator îl poate schimba.
+                </p>
+              } @else {
+                @if (pseudonyms().length > 0) {
+                  <select
+                    [ngModel]="selectedPseudonym"
+                    (ngModelChange)="onPseudonymSelect($event)"
+                    name="selectedPseudonym"
+                    class="w-full mb-2 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                  >
+                    <option value="">— Alege pseudonim —</option>
+                    @for (p of pseudonyms(); track p) {
+                      <option [value]="p">{{ p }}</option>
+                    }
+                  </select>
+                }
+                <input
+                  type="text"
+                  [(ngModel)]="authorName"
+                  name="authorName"
+                  list="author-pseudonyms"
+                  placeholder="Nume autor afișat public"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                />
+                @if (pseudonyms().length > 0) {
+                  <datalist id="author-pseudonyms">
+                    @for (p of pseudonyms(); track p) {
+                      <option [value]="p"></option>
+                    }
+                  </datalist>
+                }
+                <p class="mt-1 text-xs text-gray-400">
+                  Poți alege un pseudonim salvat sau introduce orice nume manual.
+                </p>
               }
-              <input
-                type="text"
-                [(ngModel)]="authorName"
-                name="authorName"
-                list="author-pseudonyms"
-                placeholder="Nume autor afișat public"
-                class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
-              />
-              @if (pseudonyms().length > 0) {
-                <datalist id="author-pseudonyms">
-                  @for (p of pseudonyms(); track p) {
-                    <option [value]="p"></option>
-                  }
-                </datalist>
-              }
-              <p class="mt-1 text-xs text-gray-400">
-                Poți alege un pseudonim salvat sau introduce orice nume manual.
-              </p>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label class="flex items-center gap-2 text-sm text-gray-600">
@@ -644,15 +655,17 @@ function buildPlacementOptions(
           <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
             <h2 class="text-sm font-semibold text-gray-700 mb-1">Frate</h2>
             <p class="text-xs text-gray-400 mb-3">
-              Pe pagina acestui articol apar ambele, unul lângă altul. Pagina fratelui rămâne un
-              articol singur.
+              Pe pagina acestui articol apar ambele, unul lângă altul. Poți alege și o ciornă: la
+              salvare, ciorna este publicată. Pagina fratelui rămâne un articol singur.
             </p>
             @if (siblingPost; as sibling) {
               <div class="px-3 py-2 bg-gray-50 border border-gray-200 rounded text-sm">
                 <div class="flex items-start gap-2">
                   <div class="flex-1 min-w-0">
                     <div class="font-medium text-gray-800">{{ sibling.title }}</div>
-                    @if (sibling.status && sibling.status !== 'PUBLISHED') {
+                    @if (sibling.status === 'DRAFT' && auth.isEditor()) {
+                      <p class="mt-1 text-xs text-amber-700">Ciornă — se publică la salvare.</p>
+                    } @else if (sibling.status && sibling.status !== 'PUBLISHED') {
                       <p class="mt-1 text-xs text-amber-700">
                         Nu apare pe site până când este publicat.
                       </p>
@@ -672,6 +685,7 @@ function buildPlacementOptions(
               <cp-post-picker
                 label="Caută articolul frate"
                 [inline]="true"
+                [includeDrafts]="true"
                 (selected)="onSiblingSelected($event)"
               />
               <button
@@ -1232,6 +1246,7 @@ export class PostEditComponent implements OnInit {
     const userId = this.auth.user()?.id;
     return !!userId && this.authorId() === userId;
   });
+  isAuthor = computed(() => this.auth.user()?.role === 'AUTHOR');
 
   filteredPlacementOptions(): ModulePlacementOption[] {
     const layouts = this.layouts();
@@ -1474,7 +1489,11 @@ export class PostEditComponent implements OnInit {
       this.toast.error('Un articol nu poate fi fratele lui însuși.');
       return;
     }
-    this.siblingPost = { id: picked.id, title: picked.title, status: 'PUBLISHED' };
+    this.siblingPost = {
+      id: picked.id,
+      title: picked.title,
+      status: picked.status ?? 'PUBLISHED',
+    };
     this.pickingSibling = false;
   }
 
@@ -1597,6 +1616,11 @@ export class PostEditComponent implements OnInit {
       items.pop();
     }
     return items;
+  }
+
+  private resolvedAuthorName(): string | null {
+    if (this.isAuthor()) return this.auth.user()?.displayName ?? null;
+    return this.authorName.trim() || null;
   }
 
   onPseudonymSelect(value: string) {
@@ -1852,7 +1876,7 @@ export class PostEditComponent implements OnInit {
       publishedAt: this.buildPublishedAtForSave(),
       seoTitle: this.seoTitle || null,
       seoDescription: this.seoDescription || null,
-      authorName: this.authorName || null,
+      authorName: this.resolvedAuthorName(),
       showDate: this.showDate,
       showAuthor: this.showAuthor,
       showSummary: this.showSummary,
@@ -1905,7 +1929,7 @@ export class PostEditComponent implements OnInit {
       publishedAt: this.buildPublishedAtForSave(),
       seoTitle: this.seoTitle || null,
       seoDescription: this.seoDescription || null,
-      authorName: this.authorName || null,
+      authorName: this.resolvedAuthorName(),
       showDate: this.showDate,
       showAuthor: this.showAuthor,
       showSummary: this.showSummary,

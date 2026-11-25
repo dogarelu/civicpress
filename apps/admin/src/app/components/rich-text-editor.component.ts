@@ -17,14 +17,17 @@ import Link from '@tiptap/extension-link';
 import Image from '@tiptap/extension-image';
 import Placeholder from '@tiptap/extension-placeholder';
 import {
+  ARTICLE_REFERENCE_GROUP_CLASS,
   ARTICLE_REFERENCE_LABEL,
   articlePhotoBoxStyle,
   isYoutubeUrl,
   parseArticlePhotoAlign,
   parseArticlePhotoSize,
+  parseSocialPostUrl,
   toYoutubeEmbedUrl,
   type ArticlePhotoAlign,
   type ArticlePhotoSize,
+  type SocialPostEmbed,
 } from '@civicpress/shared';
 import { ApiService } from '../services/api.service';
 import { ToastService } from '../services/toast.service';
@@ -133,6 +136,125 @@ const ArticleVideo = Node.create({
   },
 });
 
+/** X or Facebook post preview. The iframe src is rebuilt from the post URL. */
+const ArticleSocialEmbed = Node.create({
+  name: 'socialEmbed',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      url: {
+        default: '',
+        parseHTML: (element) => element.getAttribute('data-url') || '',
+        renderHTML: (attributes) => {
+          const embed = parseSocialPostUrl(String(attributes['url'] ?? ''));
+          if (!embed) return {};
+          return { 'data-url': embed.url, 'data-provider': embed.provider };
+        },
+      },
+      provider: {
+        default: '',
+        parseHTML: (element) => element.getAttribute('data-provider') || '',
+        renderHTML: () => ({}),
+      },
+    };
+  },
+  parseHTML() {
+    return [
+      {
+        tag: 'div.cp-social-embed[data-url]',
+        getAttrs: (element) => {
+          if (typeof element === 'string') return false;
+          const embed = parseSocialPostUrl(element.getAttribute('data-url') || '');
+          if (!embed) return false;
+          return { url: embed.url, provider: embed.provider };
+        },
+      },
+    ];
+  },
+  renderHTML({ HTMLAttributes, node }) {
+    const embed = parseSocialPostUrl(String(node.attrs['url'] ?? ''));
+    if (!embed) return ['p', {}, String(node.attrs['url'] ?? '')];
+    return [
+      'div',
+      mergeAttributes(HTMLAttributes, { class: 'cp-social-embed not-prose' }),
+      [
+        'iframe',
+        {
+          src: embed.embedUrl,
+          title: embed.provider === 'facebook' ? 'Postare Facebook' : 'Postare X',
+          width: '550',
+          height: '480',
+          loading: 'lazy',
+          frameborder: '0',
+          scrolling: 'no',
+          allowfullscreen: 'true',
+          allow:
+            'autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share; fullscreen',
+        },
+      ],
+    ];
+  },
+});
+
+type SocialEditorView = { state: any; dispatch: (tr: any) => void };
+
+function socialEmbedType(view: SocialEditorView) {
+  return view.state.schema.nodes.socialEmbed as
+    | { create: (attrs: { url: string; provider: string }) => any }
+    | undefined;
+}
+
+function replaceWithSocialEmbed(
+  view: SocialEditorView,
+  embed: SocialPostEmbed,
+  from: number,
+  to: number,
+): boolean {
+  const type = socialEmbedType(view);
+  if (!type) return false;
+  const $start = view.state.doc.resolve(from);
+  if (!$start.parent.canReplaceWith($start.index(), $start.index() + 1, type)) return false;
+  const node = type.create({ url: embed.url, provider: embed.provider });
+  view.dispatch(view.state.tr.replaceWith(from, to, node).scrollIntoView());
+  return true;
+}
+
+function pasteSocialPost(view: SocialEditorView, event: ClipboardEvent): boolean {
+  const text = (event.clipboardData?.getData('text/plain') || '').trim();
+  const embed = parseSocialPostUrl(text);
+  if (!embed) return false;
+  const { $from } = view.state.selection;
+  if ($from.parent?.type?.name === 'paragraph' && $from.parent.content.size === 0) {
+    return replaceWithSocialEmbed(view, embed, $from.before(), $from.after());
+  }
+  const type = socialEmbedType(view);
+  if (!type) return false;
+  try {
+    const node = type.create({ url: embed.url, provider: embed.provider });
+    view.dispatch(view.state.tr.replaceSelectionWith(node).scrollIntoView());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function commitSocialPostParagraph(view: SocialEditorView, event: KeyboardEvent): boolean {
+  if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
+    return false;
+  }
+  if (event.isComposing) return false;
+  const { $from } = view.state.selection;
+  const parent = $from.parent;
+  if (!parent || parent.type?.name !== 'paragraph') return false;
+  if (parent.childCount !== 1 || !parent.firstChild?.isText) return false;
+  const embed = parseSocialPostUrl(parent.textContent);
+  if (!embed) return false;
+  return replaceWithSocialEmbed(view, embed, $from.before(), $from.after());
+}
+
 const FRAME_STYLES = ['solid', 'dotted', 'dashed'] as const;
 type FrameStyle = (typeof FRAME_STYLES)[number];
 const FRAME_PADDING = '0.75rem 1rem';
@@ -240,6 +362,66 @@ interface ArticleReferencePreview {
   imageUrl: string | null;
 }
 
+type ArticleReferenceInsert = { kind: 'group' | 'bare'; pos: number } | { kind: 'new' };
+
+function articleReferenceInsertContext(
+  doc: Editor['state']['doc'],
+  from: number,
+): ArticleReferenceInsert {
+  const direct = doc.nodeAt(from);
+  if (direct?.type.name === 'articleReferenceGroup') return { kind: 'group', pos: from };
+  if (direct?.type.name === 'articleReference') {
+    const $pos = doc.resolve(from);
+    for (let depth = $pos.depth; depth > 0; depth -= 1) {
+      if ($pos.node(depth).type.name === 'articleReferenceGroup') {
+        return { kind: 'group', pos: $pos.before(depth) };
+      }
+    }
+    return { kind: 'bare', pos: from };
+  }
+  const safe = Math.max(0, Math.min(from, doc.content.size));
+  const $pos = doc.resolve(safe);
+  for (let depth = $pos.depth; depth > 0; depth -= 1) {
+    if ($pos.node(depth).type.name === 'articleReferenceGroup') {
+      return { kind: 'group', pos: $pos.before(depth) };
+    }
+  }
+  return { kind: 'new' };
+}
+
+/** Stack of article references, with a rule only above the first and below the last. */
+const ArticleReferenceGroup = Node.create({
+  name: 'articleReferenceGroup',
+  group: 'block',
+  content: 'articleReference+',
+  defining: true,
+  isolating: true,
+  parseHTML() {
+    return [{ tag: `div.${ARTICLE_REFERENCE_GROUP_CLASS}` }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return [
+      'div',
+      mergeAttributes(HTMLAttributes, { class: `${ARTICLE_REFERENCE_GROUP_CLASS} not-prose` }),
+      0,
+    ];
+  },
+});
+
+function deleteArticleReference(editor: Editor): boolean {
+  const { selection, doc } = editor.state;
+  if (!isNodeSelection(selection) || selection.from == null) return false;
+  const selected = doc.nodeAt(selection.from);
+  if (selected?.type.name !== 'articleReference') return false;
+  const $pos = doc.resolve(selection.from);
+  for (let depth = $pos.depth; depth > 0; depth -= 1) {
+    if ($pos.node(depth).type.name !== 'articleReferenceGroup') continue;
+    if ($pos.node(depth).childCount > 1) return editor.commands.deleteSelection();
+    return editor.commands.deleteRange({ from: $pos.before(depth), to: $pos.after(depth) });
+  }
+  return editor.commands.deleteSelection();
+}
+
 function createArticleReference(load: (postId: string) => Promise<ArticleReferencePreview | null>) {
   return Node.create({
     name: 'articleReference',
@@ -261,10 +443,23 @@ function createArticleReference(load: (postId: string) => Promise<ArticleReferen
             'data-show-image': attributes['showImage'] ? 'true' : 'false',
           }),
         },
+        showLabel: {
+          default: true,
+          parseHTML: (element) => element.getAttribute('data-show-label') !== 'false',
+          renderHTML: (attributes) => ({
+            'data-show-label': attributes['showLabel'] === false ? 'false' : 'true',
+          }),
+        },
       };
     },
     parseHTML() {
       return [{ tag: 'div.cp-article-ref[data-post-id]', priority: 100 }];
+    },
+    addKeyboardShortcuts() {
+      return {
+        Backspace: () => deleteArticleReference(this.editor),
+        Delete: () => deleteArticleReference(this.editor),
+      };
     },
     renderHTML({ HTMLAttributes }) {
       return ['div', mergeAttributes(HTMLAttributes, { class: 'cp-article-ref' })];
@@ -273,19 +468,26 @@ function createArticleReference(load: (postId: string) => Promise<ArticleReferen
       return ({ node }) => {
         const postId = String(node.attrs['postId'] ?? '');
         const showImage = node.attrs['showImage'] === true || node.attrs['showImage'] === 'true';
+        const showLabel = node.attrs['showLabel'] !== false && node.attrs['showLabel'] !== 'false';
         const dom = document.createElement('div');
         dom.className = 'cp-article-ref';
         dom.setAttribute('contenteditable', 'false');
-        const line = document.createElement('div');
+        const hit = document.createElement('div');
+        hit.className = 'cp-article-ref-hit';
+        const line = document.createElement('span');
         line.className = 'cp-article-ref-line';
-        const label = document.createElement('span');
-        label.className = 'cp-article-ref-label';
-        label.textContent = `${ARTICLE_REFERENCE_LABEL} : `;
         const title = document.createElement('span');
-        title.className = 'cp-article-ref-link';
+        title.className = 'cp-article-ref-title';
         title.textContent = '…';
-        line.append(label, title);
-        dom.append(line);
+        if (showLabel) {
+          const label = document.createElement('span');
+          label.className = 'cp-article-ref-label';
+          label.textContent = `${ARTICLE_REFERENCE_LABEL} : `;
+          line.append(label);
+        }
+        line.append(title);
+        hit.append(line);
+        dom.append(hit);
 
         let cancelled = false;
         void load(postId).then((target) => {
@@ -300,8 +502,9 @@ function createArticleReference(load: (postId: string) => Promise<ArticleReferen
             const img = document.createElement('img');
             img.className = 'cp-article-ref-image';
             img.src = target.imageUrl;
-            img.alt = target.title;
-            dom.append(img);
+            img.alt = '';
+            dom.classList.add('cp-article-ref-with-image');
+            hit.insertBefore(img, line);
           }
         });
 
@@ -311,8 +514,10 @@ function createArticleReference(load: (postId: string) => Promise<ArticleReferen
             const nextId = String(updated.attrs['postId'] ?? '');
             const nextShow =
               updated.attrs['showImage'] === true || updated.attrs['showImage'] === 'true';
+            const nextLabel =
+              updated.attrs['showLabel'] !== false && updated.attrs['showLabel'] !== 'false';
             if (updated.type.name !== 'articleReference') return false;
-            return nextId === postId && nextShow === showImage;
+            return nextId === postId && nextShow === showImage && nextLabel === showLabel;
           },
           destroy() {
             cancelled = true;
@@ -560,18 +765,104 @@ const TextColor = Mark.create({
       .tiptap-editor ::ng-deep .ProseMirror .cp-article-video.ProseMirror-selectednode {
         outline: 2px solid #b91c1c;
       }
+      .tiptap-editor ::ng-deep .ProseMirror .cp-social-embed {
+        width: min(550px, 100%);
+        max-width: 100%;
+        margin: 1rem auto;
+        clear: both;
+      }
+      .tiptap-editor ::ng-deep .ProseMirror .cp-social-embed iframe {
+        width: 100%;
+        height: 480px;
+        border: 0;
+        display: block;
+        pointer-events: none;
+        background: #f9fafb;
+      }
+      .tiptap-editor ::ng-deep .ProseMirror .cp-social-embed::after {
+        content: attr(data-url);
+        display: block;
+        padding: 0.35rem 0.15rem 0;
+        font-size: 11px;
+        line-height: 1.4;
+        color: #6b7280;
+        word-break: break-all;
+      }
+      .tiptap-editor ::ng-deep .ProseMirror .cp-social-embed.ProseMirror-selectednode {
+        outline: 2px solid #b91c1c;
+      }
+      .tiptap-editor ::ng-deep .ProseMirror .cp-article-refs {
+        margin: 0.75rem 0;
+        padding: 0.75rem 0;
+        box-shadow:
+          inset 0 1px 0 #9ca3af,
+          inset 0 -1px 0 #9ca3af;
+      }
       .tiptap-editor ::ng-deep .ProseMirror .cp-article-ref {
         margin: 0.75rem 0;
+        padding: 0.75rem 0;
+        box-shadow:
+          inset 0 1px 0 #9ca3af,
+          inset 0 -1px 0 #9ca3af;
+      }
+      .tiptap-editor ::ng-deep .ProseMirror .cp-article-ref + .cp-article-ref {
+        margin-top: 0;
+        padding-top: 0.65rem;
+        box-shadow: inset 0 -1px 0 #9ca3af;
+      }
+      .tiptap-editor ::ng-deep .ProseMirror .cp-article-ref:has(+ .cp-article-ref) {
+        margin-bottom: 0;
+        padding-bottom: 0;
+        box-shadow: inset 0 1px 0 #9ca3af;
+      }
+      .tiptap-editor
+        ::ng-deep
+        .ProseMirror
+        .cp-article-ref
+        + .cp-article-ref:has(+ .cp-article-ref) {
+        padding-top: 0.65rem;
+        padding-bottom: 0;
+        box-shadow: none;
+      }
+      .tiptap-editor ::ng-deep .ProseMirror .cp-article-refs > .cp-article-ref {
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+      }
+      .tiptap-editor ::ng-deep .ProseMirror .cp-article-refs > .cp-article-ref + .cp-article-ref,
+      .tiptap-editor
+        ::ng-deep
+        .ProseMirror
+        .cp-article-refs
+        > .cp-article-ref:has(+ .cp-article-ref),
+      .tiptap-editor
+        ::ng-deep
+        .ProseMirror
+        .cp-article-refs
+        > .cp-article-ref
+        + .cp-article-ref:has(+ .cp-article-ref) {
+        padding: 0;
+        box-shadow: none;
+      }
+      .tiptap-editor ::ng-deep .ProseMirror .cp-article-refs > .cp-article-ref + .cp-article-ref {
+        margin-top: 0.65rem;
       }
       .tiptap-editor ::ng-deep .ProseMirror .cp-article-ref.ProseMirror-selectednode {
         outline: 2px solid #b91c1c;
         outline-offset: 2px;
       }
+      .tiptap-editor ::ng-deep .ProseMirror .cp-article-ref-hit {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        min-width: 0;
+      }
       .tiptap-editor ::ng-deep .ProseMirror .cp-article-ref-line {
-        margin: 0 0 0.5rem;
+        margin: 0;
+        min-width: 0;
         font-weight: 700;
       }
-      .tiptap-editor ::ng-deep .ProseMirror .cp-article-ref-link {
+      .tiptap-editor ::ng-deep .ProseMirror .cp-article-ref-title {
         color: var(--color-accent, #c0392b);
         text-decoration: underline;
         text-underline-offset: 2px;
@@ -583,10 +874,55 @@ const TextColor = Mark.create({
       }
       .tiptap-editor ::ng-deep .ProseMirror .cp-article-ref-image {
         display: block;
-        width: min(100%, 420px);
-        max-width: 100%;
-        height: auto;
+        width: 96px;
+        height: 72px;
+        max-width: 96px;
+        object-fit: cover;
+        flex-shrink: 0;
         margin: 0;
+      }
+      .ref-pick-list {
+        list-style: none;
+        margin: 0 0 0.75rem;
+        padding: 0;
+        border: 1px solid #e5e7eb;
+        border-radius: 8px;
+      }
+      .ref-pick-list li {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.5rem;
+        padding: 0.5rem 0.625rem;
+        border-bottom: 1px solid #f3f4f6;
+      }
+      .ref-pick-list li:last-child {
+        border-bottom: none;
+      }
+      .ref-pick-index {
+        flex-shrink: 0;
+        width: 1.25rem;
+        color: #6b7280;
+        font-size: 0.75rem;
+        line-height: 1.25rem;
+      }
+      .ref-pick-title {
+        flex: 1;
+        min-width: 0;
+        font-size: 0.875rem;
+        line-height: 1.25rem;
+        color: #1f2937;
+      }
+      .ref-pick-remove {
+        flex-shrink: 0;
+        border: none;
+        background: transparent;
+        color: #9ca3af;
+        cursor: pointer;
+        font-size: 1rem;
+        line-height: 1;
+      }
+      .ref-pick-remove:hover {
+        color: #b91c1c;
       }
       .tiptap-editor ::ng-deep .ProseMirror .cp-article-frame {
         margin: 0.75rem 0;
@@ -1120,6 +1456,16 @@ const TextColor = Mark.create({
         <button
           type="button"
           class="toolbar-btn"
+          [class.active]="showSocialPopover"
+          (click)="openSocialPopover()"
+          title="Inserează o postare de pe X sau Facebook"
+          aria-label="Inserează o postare de pe X sau Facebook"
+        >
+          Postare
+        </button>
+        <button
+          type="button"
+          class="toolbar-btn"
           [class.active]="showRefPopover"
           (click)="openRefPopover()"
           title="Inserează referință către alt articol"
@@ -1463,6 +1809,47 @@ const TextColor = Mark.create({
         </div>
       </div>
     }
+    @if (showSocialPopover) {
+      <button
+        type="button"
+        class="link-popover-backdrop"
+        (click)="closeSocialPopover()"
+        aria-label="Închide fereastra de postare"
+      ></button>
+      <div class="link-popover" role="dialog" aria-modal="true" aria-label="Inserează postare">
+        <button
+          type="button"
+          class="link-popover-close"
+          (click)="closeSocialPopover()"
+          title="Închide"
+          aria-label="Închide"
+        >
+          ×
+        </button>
+        <div class="text-sm font-semibold text-gray-800 mb-2">Postare X sau Facebook</div>
+        <p class="mb-3 text-xs text-gray-500">
+          Lipește linkul postării. În articol apare previzualizarea. Poți și lipi linkul direct în
+          text, sau îl scrii pe un rând gol și apeși Enter.
+        </p>
+        <input
+          class="link-popover-input"
+          type="url"
+          placeholder="https://x.com/…/status/… sau facebook.com/…/posts/…"
+          autofocus
+          [value]="pendingSocialUrl"
+          (input)="pendingSocialUrl = ($any($event.target).value || '').trim()"
+          (keydown.enter)="insertSocialPost()"
+        />
+        <div class="link-popover-actions">
+          <button type="button" class="link-popover-btn" (click)="closeSocialPopover()">
+            Anulează
+          </button>
+          <button type="button" class="link-popover-btn primary" (click)="insertSocialPost()">
+            Inserează
+          </button>
+        </div>
+      </div>
+    }
     @if (showRefPopover) {
       <button
         type="button"
@@ -1486,23 +1873,37 @@ const TextColor = Mark.create({
           ×
         </button>
         <div class="text-sm font-semibold text-gray-800 mb-2">Vezi și</div>
+        <p class="mb-3 text-xs text-gray-500">
+          O linie deasupra și una dedesubt. Poza stă lângă titlu. Mai multe articole se așază unul
+          sub altul, fără linie între ele.
+        </p>
+        @if (pendingRefPosts.length) {
+          <ol class="ref-pick-list">
+            @for (post of pendingRefPosts; track post.id; let i = $index) {
+              <li>
+                <span class="ref-pick-index">{{ i + 1 }}</span>
+                <span class="ref-pick-title">{{ post.title }}</span>
+                <button
+                  type="button"
+                  class="ref-pick-remove"
+                  (click)="removePendingRef(i)"
+                  aria-label="Elimină articolul"
+                >
+                  ×
+                </button>
+              </li>
+            }
+          </ol>
+        }
         <cp-post-picker
-          label="Articol"
+          label="Adaugă articol"
           [inline]="true"
           [value]="pendingRefPost"
-          (selected)="pendingRefPost = $event"
+          (selected)="addPendingRef($event)"
         />
-        <label class="mt-3 flex items-center gap-2 text-sm text-gray-700">
-          <input
-            type="checkbox"
-            [checked]="pendingRefShowImage"
-            (change)="pendingRefShowImage = $any($event.target).checked"
-          />
-          Cu poză
-        </label>
-        <p class="mt-1 text-xs text-gray-500">
-          Poza este imaginea principală a articolului. Doar titlul este link.
-        </p>
+        @if (refInsertKind !== 'new') {
+          <p class="mt-2 text-xs text-gray-500">Se adaugă în blocul de referințe de la cursor.</p>
+        }
         <div class="link-popover-actions">
           <button type="button" class="link-popover-btn" (click)="closeRefPopover()">
             Anulează
@@ -1510,10 +1911,10 @@ const TextColor = Mark.create({
           <button
             type="button"
             class="link-popover-btn primary"
-            [disabled]="!pendingRefPost"
+            [disabled]="pendingRefPosts.length === 0"
             (click)="insertArticleReference()"
           >
-            Inserează
+            {{ refInsertKind === 'new' ? 'Inserează' : 'Adaugă în bloc' }}
           </button>
         </div>
       </div>
@@ -1627,6 +2028,10 @@ export class RichTextEditorComponent implements AfterViewInit, OnDestroy, OnChan
   private lastVideoPos: number | null = null;
   showVideoPopover = false;
   pendingVideoUrl = '';
+  showSocialPopover = false;
+  pendingSocialUrl = '';
+  private savedSocialSelection: { from: number; to: number } | null = null;
+  private savedSocialNode = false;
   showRefPopover = false;
   showFramePopover = false;
   isFrame = false;
@@ -1646,8 +2051,9 @@ export class RichTextEditorComponent implements AfterViewInit, OnDestroy, OnChan
   readonly parseFrameWidth = parseFrameWidth;
   private framePos: number | null = null;
   private savedFrameSelection: { from: number; to: number; node: boolean } | null = null;
-  pendingRefShowImage = false;
   pendingRefPost: PickedPost | null = null;
+  pendingRefPosts: PickedPost[] = [];
+  refInsertKind: ArticleReferenceInsert['kind'] = 'new';
   private savedRefSelection: { from: number; to: number } | null = null;
   private refLoads = new Map<string, Promise<ArticleReferencePreview | null>>();
   private savedVideoSelection: { from: number; to: number } | null = null;
@@ -1671,7 +2077,9 @@ export class RichTextEditorComponent implements AfterViewInit, OnDestroy, OnChan
         Link.configure({ openOnClick: false }),
         ArticleImage,
         ArticleVideo,
+        ArticleSocialEmbed,
         ArticleFrame,
+        ArticleReferenceGroup,
         createArticleReference((postId) => this.loadArticleReference(postId)),
         Underline,
         TextColor,
@@ -1680,6 +2088,10 @@ export class RichTextEditorComponent implements AfterViewInit, OnDestroy, OnChan
         Placeholder.configure({ placeholder: 'Conținutul articolului...' }),
       ],
       content: this.html,
+      editorProps: {
+        handlePaste: (view, event) => pasteSocialPost(view, event),
+        handleKeyDown: (view, event) => commitSocialPostParagraph(view, event),
+      },
       onUpdate: ({ editor }) => {
         this.htmlChange.emit(editor.getHTML());
       },
@@ -1730,6 +2142,7 @@ export class RichTextEditorComponent implements AfterViewInit, OnDestroy, OnChan
     this.pendingLinkUrl = this.getLinkHrefForSelection(this.savedLinkSelection);
     this.showRefPopover = false;
     this.showFramePopover = false;
+    this.showSocialPopover = false;
     this.showLinkPopover = true;
   }
 
@@ -2045,7 +2458,80 @@ export class RichTextEditorComponent implements AfterViewInit, OnDestroy, OnChan
     this.pendingVideoUrl = '';
     this.showRefPopover = false;
     this.showFramePopover = false;
+    this.showSocialPopover = false;
     this.showVideoPopover = true;
+  }
+
+  openSocialPopover() {
+    const editor = this.editor;
+    if (!editor) return;
+    const { from, to } = editor.state.selection;
+    this.savedSocialSelection = { from, to };
+    this.savedSocialNode = isNodeSelection(editor.state.selection);
+    const selected = editor.state.doc.textBetween(from, to, '\n').trim();
+    const around = from === to ? editor.state.selection.$from.parent.textContent.trim() : selected;
+    this.pendingSocialUrl = parseSocialPostUrl(around) ? around : '';
+    this.showLinkPopover = false;
+    this.showVideoPopover = false;
+    this.showRefPopover = false;
+    this.showFramePopover = false;
+    this.showSocialPopover = true;
+  }
+
+  closeSocialPopover() {
+    this.showSocialPopover = false;
+    this.pendingSocialUrl = '';
+    this.savedSocialSelection = null;
+    this.savedSocialNode = false;
+  }
+
+  insertSocialPost() {
+    const embed = parseSocialPostUrl(this.pendingSocialUrl);
+    if (!embed) {
+      this.toast.error('Linkul nu este o postare de pe X sau Facebook.');
+      return;
+    }
+    const editor = this.editor;
+    if (!editor) return;
+    const selection = this.savedSocialSelection;
+    const view = editor.view;
+    if (this.savedSocialNode && selection) {
+      const type = socialEmbedType(view);
+      if (!type) {
+        this.toast.error('Postarea nu a putut fi adăugată aici.');
+        return;
+      }
+      const node = type.create({ url: embed.url, provider: embed.provider });
+      view.dispatch(view.state.tr.insert(selection.to, node).scrollIntoView());
+      this.closeSocialPopover();
+      this.toast.success('Postarea a fost adăugată.');
+      return;
+    }
+    if (selection) editor.commands.setTextSelection(selection);
+    const { $from } = view.state.selection;
+    const parent = $from.parent;
+    const replaceParagraph =
+      parent?.type?.name === 'paragraph' &&
+      (parent.content.size === 0 || !!parseSocialPostUrl(parent.textContent));
+    const placed = replaceParagraph
+      ? replaceWithSocialEmbed(view, embed, $from.before(), $from.after())
+      : false;
+    if (!placed) {
+      const type = socialEmbedType(view);
+      if (!type) {
+        this.toast.error('Postarea nu a putut fi adăugată aici.');
+        return;
+      }
+      try {
+        const node = type.create({ url: embed.url, provider: embed.provider });
+        view.dispatch(view.state.tr.replaceSelectionWith(node).scrollIntoView());
+      } catch {
+        this.toast.error('Postarea nu a putut fi adăugată aici.');
+        return;
+      }
+    }
+    this.closeSocialPopover();
+    this.toast.success('Postarea a fost adăugată.');
   }
 
   closeVideoPopover() {
@@ -2060,18 +2546,35 @@ export class RichTextEditorComponent implements AfterViewInit, OnDestroy, OnChan
     const { from, to } = editor.state.selection;
     this.savedRefSelection = { from, to };
     this.pendingRefPost = null;
-    this.pendingRefShowImage = false;
+    this.pendingRefPosts = [];
+    this.refInsertKind = articleReferenceInsertContext(editor.state.doc, from).kind;
     this.showLinkPopover = false;
     this.showVideoPopover = false;
     this.showFramePopover = false;
+    this.showSocialPopover = false;
     this.showRefPopover = true;
   }
 
   closeRefPopover() {
     this.showRefPopover = false;
     this.pendingRefPost = null;
-    this.pendingRefShowImage = false;
+    this.pendingRefPosts = [];
+    this.refInsertKind = 'new';
     this.savedRefSelection = null;
+  }
+
+  addPendingRef(post: PickedPost | null) {
+    this.pendingRefPost = null;
+    if (!post) return;
+    if (this.pendingRefPosts.some((item) => item.id === post.id)) {
+      this.toast.error('Articolul este deja în listă.');
+      return;
+    }
+    this.pendingRefPosts = [...this.pendingRefPosts, post];
+  }
+
+  removePendingRef(index: number) {
+    this.pendingRefPosts = this.pendingRefPosts.filter((_, itemIndex) => itemIndex !== index);
   }
 
   openFramePopover() {
@@ -2090,6 +2593,7 @@ export class RichTextEditorComponent implements AfterViewInit, OnDestroy, OnChan
     this.showLinkPopover = false;
     this.showVideoPopover = false;
     this.showRefPopover = false;
+    this.showSocialPopover = false;
     this.showFramePopover = true;
   }
 
@@ -2169,21 +2673,82 @@ export class RichTextEditorComponent implements AfterViewInit, OnDestroy, OnChan
   }
 
   insertArticleReference() {
-    const post = this.pendingRefPost;
+    const posts = this.pendingRefPosts;
     const editor = this.editor;
-    if (!editor || !post) {
-      this.toast.error('Alege un articol.');
+    if (!editor || posts.length === 0) {
+      this.toast.error('Alege cel puțin un articol.');
       return;
     }
     const selection = this.savedRefSelection;
-    let chain = editor.chain().focus();
-    if (selection) chain = chain.setTextSelection(selection);
-    chain
-      .insertContent({
-        type: 'articleReference',
-        attrs: { postId: post.id, showImage: this.pendingRefShowImage },
-      })
-      .run();
+    const from = selection?.from ?? editor.state.selection.from;
+    const context = articleReferenceInsertContext(editor.state.doc, from);
+    const referenceAttrs = (post: PickedPost) => ({
+      postId: post.id,
+      showImage: true,
+      showLabel: false,
+    });
+
+    if (context.kind === 'group') {
+      const group = editor.state.doc.nodeAt(context.pos);
+      if (!group) return;
+      const existing = new Set<string>();
+      group.forEach((child) => existing.add(String(child.attrs['postId'] ?? '')));
+      const fresh = posts.filter((post) => !existing.has(post.id));
+      if (fresh.length === 0) {
+        this.toast.error('Articolele sunt deja în acest bloc.');
+        return;
+      }
+      const at = context.pos + group.nodeSize - 1;
+      editor
+        .chain()
+        .focus()
+        .insertContentAt(
+          at,
+          fresh.map((post) => ({ type: 'articleReference', attrs: referenceAttrs(post) })),
+        )
+        .run();
+    } else if (context.kind === 'bare') {
+      const existingNode = editor.state.doc.nodeAt(context.pos);
+      if (!existingNode) return;
+      const existingId = String(existingNode.attrs['postId'] ?? '');
+      const fresh = posts.filter((post) => post.id !== existingId);
+      if (fresh.length === 0) {
+        this.toast.error('Articolul este deja în acest bloc.');
+        return;
+      }
+      const applied = editor
+        .chain()
+        .focus()
+        .command(({ tr, state }) => {
+          const type = state.schema.nodes['articleReference'];
+          const groupType = state.schema.nodes['articleReferenceGroup'];
+          if (!type || !groupType) return false;
+          const extras = fresh.map((post) => type.create(referenceAttrs(post)));
+          tr.replaceWith(
+            context.pos,
+            context.pos + existingNode.nodeSize,
+            groupType.create(null, [existingNode, ...extras]),
+          );
+          return true;
+        })
+        .run();
+      if (!applied) {
+        this.toast.error('Referința nu a putut fi adăugată.');
+        return;
+      }
+    } else {
+      let chain = editor.chain().focus();
+      if (selection) chain = chain.setTextSelection(selection);
+      chain
+        .insertContent({
+          type: 'articleReferenceGroup',
+          content: posts.map((post) => ({
+            type: 'articleReference',
+            attrs: referenceAttrs(post),
+          })),
+        })
+        .run();
+    }
     this.closeRefPopover();
   }
 

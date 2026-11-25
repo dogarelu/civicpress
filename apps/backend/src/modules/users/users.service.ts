@@ -107,6 +107,15 @@ export class UsersService {
       pseudonyms?: string[];
     },
   ) {
+    const current = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { role: true },
+    });
+    if (!current) throw new NotFoundException('User not found');
+    if (current.role === Role.AUTHOR) {
+      throw new ForbiddenException('Autorii pot doar să scrie articole.');
+    }
+
     const updateData: Record<string, unknown> = { ...data };
     if (Array.isArray(data.pseudonyms)) {
       updateData.pseudonyms = normalizePseudonyms(data.pseudonyms);
@@ -218,6 +227,34 @@ export class UsersService {
 
     const user = await this.prisma.user.update({ where: { id }, data: updateData });
     return mapUser(user);
+  }
+
+  async adminDelete(id: string, requestingUserId: string) {
+    if (id === requestingUserId) {
+      throw new ForbiddenException('Nu îți poți șterge propriul cont');
+    }
+
+    const target = await this.prisma.user.findUnique({ where: { id } });
+    if (!target) throw new NotFoundException('User not found');
+
+    if (target.role === Role.ADMIN) {
+      const adminCount = await this.prisma.user.count({ where: { role: Role.ADMIN } });
+      if (adminCount <= 1) {
+        throw new ForbiddenException('Nu poți șterge ultimul cont de admin');
+      }
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.post.updateMany({ where: { authorId: id }, data: { authorId: null } }),
+      this.prisma.post.updateMany({ where: { submittedById: id }, data: { submittedById: null } }),
+      this.prisma.post.updateMany({ where: { approvedById: id }, data: { approvedById: null } }),
+      this.prisma.revision.updateMany({ where: { editorId: id }, data: { editorId: null } }),
+      this.prisma.auditLog.updateMany({ where: { actorId: id }, data: { actorId: null } }),
+      this.prisma.media.updateMany({ where: { ownerId: id }, data: { ownerId: null } }),
+      this.prisma.user.delete({ where: { id } }),
+    ]);
+
+    return { ok: true, id };
   }
 
   async invite(email: string, displayName: string, role: Role) {

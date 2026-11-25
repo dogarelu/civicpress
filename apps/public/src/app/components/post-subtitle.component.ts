@@ -28,18 +28,20 @@ export type PostSubtitleVariant = 'default' | 'hero';
                 >
                   {{ item.label }}
                 </a>
-              } @else if (externalHref(item); as href) {
-                <a
-                  [href]="href"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="underline underline-offset-2 hover:opacity-80 transition-opacity"
-                  (click)="$event.stopPropagation()"
-                >
-                  {{ item.label }}
-                </a>
               } @else {
-                {{ item.label }}
+                @if (externalHref(item); as href) {
+                  <a
+                    [href]="href"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="underline underline-offset-2 hover:opacity-80 transition-opacity"
+                    (click)="$event.stopPropagation()"
+                  >
+                    {{ item.label }}
+                  </a>
+                } @else {
+                  {{ item.label }}
+                }
               }
             </li>
           }

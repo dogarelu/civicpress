@@ -97,6 +97,7 @@ import {
   SIDEBAR_MOST_VIEWED_TITLE_DEFAULT,
   SIDEBAR_MOST_VIEWED_PERIOD_DEFAULT,
   VIDEO_LIST_MAX_ITEMS,
+  extractPlayableVideoUrl,
   type ArticleLayoutMode,
   type MobileLayoutModule,
   type MobileLayoutUnit,
@@ -1804,8 +1805,9 @@ const FEATURED_STACK_SLOT_CAPACITY = 11; // 1 main + up to 10 secondary
                       <div class="px-3 py-3 space-y-2">
                         <p class="text-xs text-gray-500">
                           Configurează manual 1 video principal + până la 10 în listă (scroll pe
-                          site). Titlu, categorie și URL/upload sunt obligatorii — se creează un
-                          articol publicat pentru fiecare video.
+                          site). Poți alege un articol existent sau lipi un link deja folosit: se
+                          leagă articolul, nu se creează altul. Un link nou, cu titlu și categorie,
+                          creează articolul. Ciorna se publică la salvare.
                         </p>
                         @for (video of mod.videoItems; track video.id; let vi = $index) {
                           <div class="rounded border border-gray-200 bg-white p-2 space-y-2">
@@ -1821,6 +1823,13 @@ const FEATURED_STACK_SLOT_CAPACITY = 11; // 1 main + up to 10 secondary
                                 Șterge
                               </button>
                             </div>
+                            <cp-post-picker
+                              label="Articol existent (publicat sau ciornă)"
+                              [inline]="true"
+                              [includeDrafts]="true"
+                              [value]="linkedVideoPost(video)"
+                              (selected)="setModuleVideoItemPost(mi, video.id, $event)"
+                            />
                             <label class="block text-xs text-gray-500">
                               Titlu (obligatoriu)
                               <input
@@ -1869,10 +1878,18 @@ const FEATURED_STACK_SLOT_CAPACITY = 11; // 1 main + up to 10 secondary
                                   (change)="onModuleVideoFileSelected(mi, video.id, $event)"
                                 />
                               </label>
-                              @if (creatingVideoPostKey() === 'module:' + mod.id + ':' + video.id) {
+                              @if (linkingVideoPostKey() === 'module:' + mod.id + ':' + video.id) {
+                                <span class="text-xs text-gray-500">Se leagă articolul…</span>
+                              } @else if (
+                                creatingVideoPostKey() === 'module:' + mod.id + ':' + video.id
+                              ) {
                                 <span class="text-xs text-gray-500">Se creează articolul…</span>
+                              } @else if (video.postId && isPendingVideoDraft(video.postId)) {
+                                <span class="text-xs text-amber-700"
+                                  >Ciornă selectată — se publică la salvare</span
+                                >
                               } @else if (video.postId) {
-                                <span class="text-xs text-green-700">Articol creat</span>
+                                <span class="text-xs text-green-700">Articol legat</span>
                               } @else {
                                 <span class="text-xs text-amber-700"
                                   >Completează titlu, categorie și URL</span
@@ -2230,9 +2247,10 @@ const FEATURED_STACK_SLOT_CAPACITY = 11; // 1 main + up to 10 secondary
                         </label>
                         <div class="space-y-2">
                           <p class="text-xs text-gray-500">
-                            Videoclipuri manuale (YouTube sau upload). Apar primele. Titlu +
-                            categorie + URL creează un articol publicat (rămâne în CMS dacă ștergi
-                            itemul).
+                            Videoclipuri manuale (YouTube sau upload). Apar primele. Poți alege un
+                            articol existent sau lipi un link deja folosit: se leagă articolul. Un
+                            link nou, cu titlu și categorie, creează articolul. Ciorna se publică la
+                            salvare.
                           </p>
                           @for (
                             video of layout.sidebarVideoItems;
@@ -2240,6 +2258,13 @@ const FEATURED_STACK_SLOT_CAPACITY = 11; // 1 main + up to 10 secondary
                             let vi = $index
                           ) {
                             <div class="rounded border border-gray-200 bg-white p-2 space-y-2">
+                              <cp-post-picker
+                                label="Articol existent (publicat sau ciornă)"
+                                [inline]="true"
+                                [includeDrafts]="true"
+                                [value]="linkedVideoPost(video)"
+                                (selected)="setSidebarVideoItemPost(video.id, $event)"
+                              />
                               <label class="block text-xs text-gray-500">
                                 Titlu (obligatoriu)
                                 <input
@@ -2288,10 +2313,16 @@ const FEATURED_STACK_SLOT_CAPACITY = 11; // 1 main + up to 10 secondary
                                 </label>
                                 @if (uploadingSidebarVideoItemId() === video.id) {
                                   <span class="text-xs text-gray-500">Se încarcă…</span>
+                                } @else if (linkingVideoPostKey() === 'sidebar:' + video.id) {
+                                  <span class="text-xs text-gray-500">Se leagă articolul…</span>
                                 } @else if (creatingVideoPostKey() === 'sidebar:' + video.id) {
                                   <span class="text-xs text-gray-500">Se creează articolul…</span>
+                                } @else if (video.postId && isPendingVideoDraft(video.postId)) {
+                                  <span class="text-xs text-amber-700"
+                                    >Ciornă selectată — se publică la salvare</span
+                                  >
                                 } @else if (video.postId) {
-                                  <span class="text-xs text-green-700">Articol creat</span>
+                                  <span class="text-xs text-green-700">Articol legat</span>
                                 }
                                 <button
                                   type="button"
@@ -2473,11 +2504,18 @@ const FEATURED_STACK_SLOT_CAPACITY = 11; // 1 main + up to 10 secondary
                         } @else {
                           <cp-post-picker
                             label="Articol cu video"
+                            [inline]="true"
+                            [includeDrafts]="true"
                             [value]="layout.featuredVideoBlocks[block.id]?.post ?? null"
                             (selected)="setFeaturedVideoPost(block.id, $event)"
                           />
+                          @if (linkingVideoPostKey() === 'featured:' + block.id) {
+                            <p class="text-xs text-gray-500">Se verifică articolul…</p>
+                          }
                           <p class="text-[11px] text-gray-400">
-                            Selectează un articol publicat care are video atașat.
+                            Poți alege un articol publicat sau o ciornă, inclusiv dacă video-ul e
+                            doar în text. Un link deja folosit leagă articolul existent. La salvare,
+                            ciorna este publicată.
                           </p>
                         }
                       }
@@ -3271,6 +3309,12 @@ export class LayoutsComponent implements OnInit {
   uploadingFeaturedVideoId = signal<string | null>(null);
   /** Key while createPostFromVideo is in flight (`sidebar:id` / `featured:id` / `module:modId:itemId`). */
   creatingVideoPostKey = signal<string | null>(null);
+  /** Key while an existing article (including a draft) is being linked to a video slot. */
+  linkingVideoPostKey = signal<string | null>(null);
+  /** Draft post ids selected in a video slot; published on the next layout save. */
+  private draftVideoPostIds = signal<string[]>([]);
+  private videoResolveGen = new Map<string, number>();
+  private videoResolveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   readonly videoListMaxItems = VIDEO_LIST_MAX_ITEMS;
   readonly articleListMaxItems = ARTICLE_LIST_MAX_ITEMS;
   uploadingFeaturedPhotoId = signal<string | null>(null);
@@ -4426,6 +4470,7 @@ export class LayoutsComponent implements OnInit {
     this.api.saveLayout(page, this.toPageLayoutConfig(nextLayout)).subscribe({
       next: () => {
         this.saving.set(false);
+        this.markVideoDraftsPublished();
         this.toast.success('Tipografie salvată.');
       },
       error: () => {
@@ -4583,6 +4628,7 @@ export class LayoutsComponent implements OnInit {
     this.api.saveLayout(page, this.toPageLayoutConfig(nextLayout)).subscribe({
       next: () => {
         this.saving.set(false);
+        this.markVideoDraftsPublished();
         this.toast.success(
           toastKind === 'bumbi'
             ? 'Tipografie bumbi salvată.'
@@ -6233,10 +6279,13 @@ export class LayoutsComponent implements OnInit {
   }
 
   setSidebarVideoItemUrl(itemId: string, url: string) {
+    const next = url.trim();
+    const item = this.current()?.sidebarVideoItems.find((v) => v.id === itemId);
+    if (item && item.url === next && item.postId) return;
     this.updateCurrent((l) => ({
       ...l,
-      sidebarVideoItems: l.sidebarVideoItems.map((item) =>
-        item.id === itemId ? { ...item, url: url.trim(), postId: null } : item,
+      sidebarVideoItems: l.sidebarVideoItems.map((entry) =>
+        entry.id === itemId ? { ...entry, url: next, postId: null } : entry,
       ),
     }));
     this.tryCreateSidebarVideoPost(itemId);
@@ -6270,16 +6319,36 @@ export class LayoutsComponent implements OnInit {
   }
 
   private tryCreateSidebarVideoPost(itemId: string) {
-    const layout = this.current();
-    if (!layout) return;
-    const item = layout.sidebarVideoItems.find((v) => v.id === itemId);
-    if (!item) return;
-    this.maybeCreateVideoPost({
-      key: `sidebar:${itemId}`,
-      title: item.title,
-      url: item.url,
-      categoryId: item.categoryId,
-      postId: item.postId,
+    const key = `sidebar:${itemId}`;
+    this.scheduleVideoAttach({
+      key,
+      read: () => {
+        const item = this.current()?.sidebarVideoItems.find((v) => v.id === itemId);
+        if (!item) return null;
+        return {
+          title: item.title,
+          url: item.url,
+          categoryId: item.categoryId,
+          postId: item.postId,
+          createIfMissing: true,
+        };
+      },
+      onLinked: (found) => {
+        this.updateCurrent((l) => ({
+          ...l,
+          sidebarVideoItems: l.sidebarVideoItems.map((v) =>
+            v.id === itemId
+              ? {
+                  ...v,
+                  postId: found.id,
+                  title: found.title,
+                  url: found.videoUrl,
+                  categoryId: found.categoryId,
+                }
+              : v,
+          ),
+        }));
+      },
       onCreated: (post) => {
         this.updateCurrent((l) => ({
           ...l,
@@ -6329,7 +6398,10 @@ export class LayoutsComponent implements OnInit {
   }
 
   setModuleVideoItemUrl(moduleIndex: number, itemId: string, url: string) {
-    this.patchModuleVideoItem(moduleIndex, itemId, { url: url.trim(), postId: null });
+    const next = url.trim();
+    const item = this.current()?.modules[moduleIndex]?.videoItems.find((v) => v.id === itemId);
+    if (item && item.url === next && item.postId) return;
+    this.patchModuleVideoItem(moduleIndex, itemId, { url: next, postId: null });
     this.tryCreateModuleVideoPost(moduleIndex, itemId);
   }
 
@@ -6381,24 +6453,130 @@ export class LayoutsComponent implements OnInit {
   }
 
   private tryCreateModuleVideoPost(moduleIndex: number, itemId: string) {
-    const layout = this.current();
-    if (!layout) return;
-    const mod = layout.modules[moduleIndex];
-    const item = mod?.videoItems.find((v) => v.id === itemId);
-    if (!mod || !item) return;
-    this.maybeCreateVideoPost({
-      key: `module:${mod.id}:${itemId}`,
-      title: item.title,
-      url: item.url,
-      categoryId: item.categoryId,
-      postId: item.postId,
+    const modId = this.current()?.modules[moduleIndex]?.id ?? '';
+    const key = `module:${modId}:${itemId}`;
+    this.scheduleVideoAttach({
+      key,
+      read: () => {
+        const item = this.current()?.modules[moduleIndex]?.videoItems.find((v) => v.id === itemId);
+        if (!item) return null;
+        return {
+          title: item.title,
+          url: item.url,
+          categoryId: item.categoryId,
+          postId: item.postId,
+          createIfMissing: true,
+        };
+      },
+      onLinked: (found) => {
+        this.patchModuleVideoItem(moduleIndex, itemId, {
+          postId: found.id,
+          title: found.title,
+          url: found.videoUrl,
+          categoryId: found.categoryId,
+        });
+      },
       onCreated: (post) => {
+        const item = this.current()?.modules[moduleIndex]?.videoItems.find((v) => v.id === itemId);
         this.patchModuleVideoItem(moduleIndex, itemId, {
           postId: post.id,
-          title: item.title || post.title,
+          title: item?.title || post.title,
         });
       },
     });
+  }
+
+  private scheduleVideoAttach(opts: {
+    key: string;
+    read: () => {
+      title?: string | null;
+      url?: string | null;
+      categoryId?: string | null;
+      postId?: string | null;
+      createIfMissing: boolean;
+    } | null;
+    onLinked: (found: {
+      id: string;
+      title: string;
+      status: string;
+      videoUrl: string;
+      categoryId: string | null;
+    }) => void;
+    onCreated: (post: { id: string; title: string }) => void;
+  }) {
+    const gen = (this.videoResolveGen.get(opts.key) ?? 0) + 1;
+    this.videoResolveGen.set(opts.key, gen);
+    if (this.linkingVideoPostKey() === opts.key) this.linkingVideoPostKey.set(null);
+    const prev = this.videoResolveTimers.get(opts.key);
+    if (prev) clearTimeout(prev);
+    this.videoResolveTimers.set(
+      opts.key,
+      setTimeout(() => {
+        this.videoResolveTimers.delete(opts.key);
+        if (this.videoResolveGen.get(opts.key) !== gen) return;
+        const item = opts.read();
+        if (!item || item.postId) return;
+        const url = item.url?.trim() ?? '';
+        if (!this.isLinkableVideoUrl(url)) return;
+        if (this.creatingVideoPostKey() === opts.key) return;
+        this.linkingVideoPostKey.set(opts.key);
+        this.api.findPostByVideoUrl(url).subscribe({
+          next: (res) => {
+            if (this.videoResolveGen.get(opts.key) !== gen) {
+              if (this.linkingVideoPostKey() === opts.key) this.linkingVideoPostKey.set(null);
+              return;
+            }
+            if (this.linkingVideoPostKey() === opts.key) this.linkingVideoPostKey.set(null);
+            const found = res.post;
+            if (found) {
+              opts.onLinked(found);
+              this.rememberVideoDraft(found.id, found.status);
+              this.toast.success(this.existingVideoLinkedMessage(found.title, found.status));
+              return;
+            }
+            if (!item.createIfMissing) return;
+            this.maybeCreateVideoPost({
+              key: opts.key,
+              title: item.title,
+              url,
+              categoryId: item.categoryId,
+              postId: null,
+              onCreated: opts.onCreated,
+            });
+          },
+          error: () => {
+            if (this.linkingVideoPostKey() === opts.key) this.linkingVideoPostKey.set(null);
+            if (this.videoResolveGen.get(opts.key) !== gen || !item.createIfMissing) return;
+            this.maybeCreateVideoPost({
+              key: opts.key,
+              title: item.title,
+              url,
+              categoryId: item.categoryId,
+              postId: null,
+              onCreated: opts.onCreated,
+            });
+          },
+        });
+      }, 350),
+    );
+  }
+
+  private existingVideoLinkedMessage(title: string, status: string | undefined): string {
+    if (status === 'DRAFT') {
+      return `Am legat ciorna „${title}”. Se publică la salvarea configurației.`;
+    }
+    if (status && status !== 'PUBLISHED') {
+      return `Am legat „${title}”, dar articolul nu e publicat și nu apare pe site.`;
+    }
+    return `Am legat articolul existent „${title}”.`;
+  }
+
+  private playbackUrlFromDetail(detail: Record<string, unknown>): string {
+    const stored = typeof detail['videoUrl'] === 'string' ? detail['videoUrl'].trim() : '';
+    if (this.isLinkableVideoUrl(stored)) return stored;
+    const html = typeof detail['contentHtml'] === 'string' ? detail['contentHtml'] : '';
+    const fromBody = extractPlayableVideoUrl(html);
+    return fromBody && this.isLinkableVideoUrl(fromBody) ? fromBody : '';
   }
 
   private maybeCreateVideoPost(opts: {
@@ -6410,6 +6588,7 @@ export class LayoutsComponent implements OnInit {
     onCreated: (post: { id: string; title: string }) => void;
   }) {
     if (opts.postId) return;
+    if (this.linkingVideoPostKey() === opts.key) return;
     const title = opts.title?.trim();
     const url = opts.url?.trim();
     const categoryId = opts.categoryId?.trim();
@@ -6426,7 +6605,12 @@ export class LayoutsComponent implements OnInit {
       next: (post) => {
         this.creatingVideoPostKey.set(null);
         opts.onCreated({ id: post.id, title: post.title });
-        this.toast.success('Articol video publicat.');
+        if (post.reused) {
+          this.rememberVideoDraft(post.id, post.status);
+          this.toast.success(this.existingVideoLinkedMessage(post.title, post.status));
+        } else {
+          this.toast.success('Articol video publicat.');
+        }
       },
       error: () => {
         this.creatingVideoPostKey.set(null);
@@ -6486,17 +6670,189 @@ export class LayoutsComponent implements OnInit {
   }
 
   setFeaturedVideoUrl(blockId: string, url: string) {
-    this.patchFeaturedVideo(blockId, { url: url.trim() || null, postId: null, post: null });
+    const next = url.trim() || null;
+    const block = this.current()?.featuredVideoBlocks[blockId];
+    if (block && (block.url ?? null) === next && block.postId) return;
+    this.patchFeaturedVideo(blockId, { url: next, postId: null, post: null });
     this.tryCreateFeaturedVideoPost(blockId);
   }
 
-  setFeaturedVideoPost(blockId: string, post: PickedPost | null) {
-    this.patchFeaturedVideo(blockId, {
-      source: 'post',
-      postId: post?.id ?? null,
+  linkedVideoPost(video: SidebarVideoItem): PickedPost | null {
+    if (!video.postId) return null;
+    return {
+      id: video.postId,
+      title: video.title?.trim() || 'Articol video',
+      status: this.isPendingVideoDraft(video.postId) ? 'DRAFT' : 'PUBLISHED',
+    };
+  }
+
+  isPendingVideoDraft(postId: string | null | undefined): boolean {
+    return !!postId && this.draftVideoPostIds().includes(postId);
+  }
+
+  setModuleVideoItemPost(moduleIndex: number, itemId: string, post: PickedPost | null) {
+    const item = this.current()?.modules[moduleIndex]?.videoItems.find((v) => v.id === itemId);
+    if (!post) {
+      if (item?.postId) this.rememberVideoDraft(item.postId, undefined);
+      this.patchModuleVideoItem(moduleIndex, itemId, { postId: null });
+      return;
+    }
+    const modId = this.current()?.modules[moduleIndex]?.id ?? '';
+    this.linkExistingVideoPost({
+      key: `module:${modId}:${itemId}`,
       post,
-      url: null,
+      apply: (patch) => this.patchModuleVideoItem(moduleIndex, itemId, patch),
     });
+  }
+
+  setSidebarVideoItemPost(itemId: string, post: PickedPost | null) {
+    const item = this.current()?.sidebarVideoItems.find((v) => v.id === itemId);
+    if (!post) {
+      if (item?.postId) this.rememberVideoDraft(item.postId, undefined);
+      this.updateCurrent((l) => ({
+        ...l,
+        sidebarVideoItems: l.sidebarVideoItems.map((v) =>
+          v.id === itemId ? { ...v, postId: null } : v,
+        ),
+      }));
+      return;
+    }
+    this.linkExistingVideoPost({
+      key: `sidebar:${itemId}`,
+      post,
+      apply: (patch) => {
+        this.updateCurrent((l) => ({
+          ...l,
+          sidebarVideoItems: l.sidebarVideoItems.map((v) =>
+            v.id === itemId ? { ...v, ...patch } : v,
+          ),
+        }));
+      },
+    });
+  }
+
+  setFeaturedVideoPost(blockId: string, post: PickedPost | null) {
+    if (!post) {
+      const previousId = this.current()?.featuredVideoBlocks[blockId]?.postId;
+      if (previousId) this.rememberVideoDraft(previousId, undefined);
+      this.patchFeaturedVideo(blockId, {
+        source: 'post',
+        postId: null,
+        post: null,
+        url: null,
+      });
+      return;
+    }
+    const key = `featured:${blockId}`;
+    this.linkingVideoPostKey.set(key);
+    this.api.getPost(post.id).subscribe({
+      next: (detail) => {
+        if (this.linkingVideoPostKey() === key) this.linkingVideoPostKey.set(null);
+        const videoUrl = this.playbackUrlFromDetail(detail);
+        if (!this.isLinkableVideoUrl(videoUrl)) {
+          this.toast.error(
+            'Articolul nu are video atașat. Adaugă un video în articol, apoi selectează-l din nou.',
+          );
+          return;
+        }
+        const status = typeof detail['status'] === 'string' ? detail['status'] : post.status;
+        this.patchFeaturedVideo(blockId, {
+          source: 'post',
+          postId: post.id,
+          post: { ...post, status },
+          url: videoUrl,
+        });
+        this.rememberVideoDraft(post.id, status);
+        if (status === 'DRAFT') {
+          this.toast.success('Ciorna va fi publicată când salvezi configurația.');
+        }
+      },
+      error: () => {
+        if (this.linkingVideoPostKey() === key) this.linkingVideoPostKey.set(null);
+        this.toast.error('Nu s-a putut încărca articolul.');
+      },
+    });
+  }
+
+  private linkExistingVideoPost(opts: {
+    key: string;
+    post: PickedPost;
+    apply: (patch: {
+      postId: string;
+      title: string;
+      url: string;
+      categoryId: string | null;
+    }) => void;
+  }) {
+    this.linkingVideoPostKey.set(opts.key);
+    this.api.getPost(opts.post.id).subscribe({
+      next: (detail) => {
+        if (this.linkingVideoPostKey() === opts.key) this.linkingVideoPostKey.set(null);
+        const videoUrl = this.playbackUrlFromDetail(detail);
+        if (!this.isLinkableVideoUrl(videoUrl)) {
+          this.toast.error(
+            'Articolul nu are video atașat. Adaugă un video în articol, apoi selectează-l din nou.',
+          );
+          return;
+        }
+        const categories = Array.isArray(detail['categories'])
+          ? (detail['categories'] as Array<{ id?: string }>)
+          : [];
+        const categoryId =
+          opts.post.primaryCategoryId ?? categories.find((cat) => !!cat?.id)?.id ?? null;
+        const title =
+          (typeof detail['title'] === 'string' && detail['title'].trim()) || opts.post.title;
+        const status = typeof detail['status'] === 'string' ? detail['status'] : opts.post.status;
+        opts.apply({
+          postId: opts.post.id,
+          title,
+          url: videoUrl,
+          categoryId,
+        });
+        this.rememberVideoDraft(opts.post.id, status);
+        if (status === 'DRAFT') {
+          this.toast.success('Ciorna va fi publicată când salvezi configurația.');
+        }
+      },
+      error: () => {
+        if (this.linkingVideoPostKey() === opts.key) this.linkingVideoPostKey.set(null);
+        this.toast.error('Nu s-a putut încărca articolul.');
+      },
+    });
+  }
+
+  private isLinkableVideoUrl(url: string): boolean {
+    if (!url) return false;
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }
+
+  private rememberVideoDraft(id: string, status: string | undefined) {
+    this.draftVideoPostIds.update((ids) => {
+      const without = ids.filter((existing) => existing !== id);
+      return status === 'DRAFT' ? [...without, id] : without;
+    });
+  }
+
+  private markVideoDraftsPublished() {
+    const pending = new Set(this.draftVideoPostIds());
+    this.draftVideoPostIds.set([]);
+    if (pending.size === 0) return;
+    this.updateCurrent((l) => ({
+      ...l,
+      featuredVideoBlocks: Object.fromEntries(
+        Object.entries(l.featuredVideoBlocks).map(([id, block]) => [
+          id,
+          block.post && pending.has(block.post.id)
+            ? { ...block, post: { ...block.post, status: 'PUBLISHED' } }
+            : block,
+        ]),
+      ),
+    }));
   }
 
   onFeaturedVideoFileSelected(blockId: string, event: Event) {
@@ -6532,17 +6888,32 @@ export class LayoutsComponent implements OnInit {
   }
 
   private tryCreateFeaturedVideoPost(blockId: string) {
-    const layout = this.current();
-    if (!layout) return;
-    const block = layout.featuredVideoBlocks[blockId];
-    if (!block || block.source === 'post' || block.source === 'livestream') return;
-    this.maybeCreateVideoPost({
-      key: `featured:${blockId}`,
-      title: block.videoTitle,
-      url: block.url,
-      categoryId: block.categoryId,
-      postId: block.postId,
+    const key = `featured:${blockId}`;
+    this.scheduleVideoAttach({
+      key,
+      read: () => {
+        const block = this.current()?.featuredVideoBlocks[blockId];
+        if (!block) return null;
+        return {
+          title: block.videoTitle,
+          url: block.url,
+          categoryId: block.categoryId,
+          postId: block.postId,
+          createIfMissing: block.source !== 'post' && block.source !== 'livestream',
+        };
+      },
+      onLinked: (found) => {
+        this.patchFeaturedVideo(blockId, {
+          source: 'post',
+          postId: found.id,
+          post: { id: found.id, title: found.title, status: found.status },
+          url: found.videoUrl,
+          videoTitle: found.title,
+          categoryId: found.categoryId,
+        });
+      },
       onCreated: (post) => {
+        const block = this.current()?.featuredVideoBlocks[blockId];
         this.patchFeaturedVideo(blockId, {
           postId: post.id,
           post: {
@@ -6551,7 +6922,7 @@ export class LayoutsComponent implements OnInit {
             publishedAt: null,
             authorDisplayName: null,
           },
-          videoTitle: block.videoTitle || post.title,
+          videoTitle: block?.videoTitle || post.title,
         });
       },
     });
@@ -7089,7 +7460,13 @@ export class LayoutsComponent implements OnInit {
     this.api.saveLayout(page, config).subscribe({
       next: () => {
         this.saving.set(false);
-        this.toast.success('Configurație salvată cu succes.');
+        const publishedDrafts = this.draftVideoPostIds().length > 0;
+        this.markVideoDraftsPublished();
+        this.toast.success(
+          publishedDrafts
+            ? 'Configurație salvată. Ciornele din modulul video au fost publicate.'
+            : 'Configurație salvată cu succes.',
+        );
       },
       error: () => {
         this.saving.set(false);

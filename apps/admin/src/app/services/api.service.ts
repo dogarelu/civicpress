@@ -95,10 +95,27 @@ export class ApiService {
   }
 
   createPostFromVideo(data: { title: string; videoUrl: string; categoryId: string }) {
-    return this.http.post<{ id: string; title: string; slug: string; videoUrl?: string | null }>(
-      `${API}/posts/from-video`,
-      data,
-    );
+    return this.http.post<{
+      id: string;
+      title: string;
+      slug: string;
+      status?: string;
+      videoUrl?: string | null;
+      reused?: boolean;
+    }>(`${API}/posts/from-video`, data);
+  }
+
+  findPostByVideoUrl(url: string) {
+    const params = new HttpParams().set('url', url);
+    return this.http.get<{
+      post: {
+        id: string;
+        title: string;
+        status: string;
+        videoUrl: string;
+        categoryId: string | null;
+      } | null;
+    }>(`${API}/admin/posts/by-video`, { params });
   }
 
   updatePost(id: string, data: PostUpdate) {
@@ -202,6 +219,10 @@ export class ApiService {
 
   updateUser(id: string, data: UserUpdate) {
     return this.http.patch<UserSummary>(`${API}/users/${id}`, data);
+  }
+
+  deleteUser(id: string) {
+    return this.http.delete<{ ok: boolean; id: string }>(`${API}/users/${id}`);
   }
 
   // ─── Categories ───────────────────────────────────────────────────────────

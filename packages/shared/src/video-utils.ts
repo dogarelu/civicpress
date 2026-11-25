@@ -132,6 +132,25 @@ export function toYoutubeEmbedUrl(url: string): string {
   return url;
 }
 
+/**
+ * First playable video in article HTML: YouTube, a direct file, or an uploaded
+ * `/v1/media/` URL. Used when an existing article has the video in the body
+ * but no `videoUrl` field.
+ */
+export function extractPlayableVideoUrl(html: string | null | undefined): string | null {
+  if (!html) return null;
+  const matches = html.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
+  for (const raw of matches) {
+    const cleaned = raw.replace(/&amp;/g, '&').replace(/[),.;]+$/, '');
+    if (!cleaned) continue;
+    if (isYoutubeUrl(cleaned) && (youtubeVideoId(cleaned) || isYoutubeLivestreamUrl(cleaned))) {
+      return toYoutubeEmbedUrl(cleaned);
+    }
+    if (isDirectVideoUrl(cleaned)) return cleaned;
+  }
+  return null;
+}
+
 /** Resolve the best playback URL for a stored videoUrl value. */
 export function resolveVideoPlaybackUrl(url: string): { type: 'youtube' | 'direct'; src: string } {
   if (isYoutubeUrl(url)) {

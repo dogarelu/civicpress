@@ -1,7 +1,12 @@
-/** In-body “see also” block. Stored HTML keeps only the target id and image flag. */
+/**
+ * In-body “see also” block. Stored HTML keeps only the target id and flags.
+ * One or more references sit in `cp-article-refs`: a rule above the stack and
+ * a rule below it, with no rule between the articles.
+ */
 
 export const ARTICLE_REFERENCE_LABEL = 'VEZI ȘI';
 export const ARTICLE_REFERENCE_CLASS = 'cp-article-ref';
+export const ARTICLE_REFERENCE_GROUP_CLASS = 'cp-article-refs';
 
 export interface ArticleReferenceTarget {
   title: string;
@@ -12,6 +17,8 @@ export interface ArticleReferenceTarget {
 interface StoredArticleReference {
   postId: string;
   showImage: boolean;
+  /** When false, the block shows only the article title. */
+  showLabel: boolean;
   start: number;
   end: number;
 }
@@ -41,6 +48,7 @@ function findStoredArticleReferences(html: string): StoredArticleReference[] {
     found.push({
       postId,
       showImage: readAttr(match[1] ?? '', 'data-show-image') === 'true',
+      showLabel: readAttr(match[1] ?? '', 'data-show-label') !== 'false',
       start: match.index,
       end: match.index + match[0].length,
     });
@@ -60,19 +68,23 @@ export function renderArticleReferenceHtml(
   postId: string,
   showImage: boolean,
   target: ArticleReferenceTarget | null,
+  showLabel = true,
 ): string {
   const title = target?.title.trim() ?? '';
-  const titleHtml = title
-    ? `<a class="cp-article-ref-link" href="${escapeHtml(target?.href || '#')}">${escapeHtml(title)}</a>`
-    : `<span class="cp-article-ref-missing">Articol indisponibil</span>`;
   const image =
     showImage && title && target?.imageUrl
-      ? `<img class="cp-article-ref-image" src="${escapeHtml(target.imageUrl)}" alt="${escapeHtml(title)}" />`
+      ? `<img class="cp-article-ref-image" src="${escapeHtml(target.imageUrl)}" alt="" />`
       : '';
+  const label = showLabel
+    ? `<span class="cp-article-ref-label">${ARTICLE_REFERENCE_LABEL} : </span>`
+    : '';
+  const withImage = image ? ' cp-article-ref-with-image' : '';
+  const body = title
+    ? `<a class="cp-article-ref-hit" href="${escapeHtml(target?.href || '#')}">${image}<span class="cp-article-ref-line">${label}<span class="cp-article-ref-title">${escapeHtml(title)}</span></span></a>`
+    : `<span class="cp-article-ref-missing">Articol indisponibil</span>`;
   return (
-    `<div class="${ARTICLE_REFERENCE_CLASS} not-prose" data-post-id="${escapeHtml(postId)}" data-show-image="${showImage ? 'true' : 'false'}">` +
-    `<div class="cp-article-ref-line"><span class="cp-article-ref-label">${ARTICLE_REFERENCE_LABEL} : </span>${titleHtml}</div>` +
-    `${image}</div>`
+    `<div class="${ARTICLE_REFERENCE_CLASS}${withImage} not-prose" data-post-id="${escapeHtml(postId)}" data-show-image="${showImage ? 'true' : 'false'}" data-show-label="${showLabel ? 'true' : 'false'}">` +
+    `${body}</div>`
   );
 }
 
@@ -87,7 +99,12 @@ export function applyArticleReferences(
   let cursor = 0;
   for (const ref of refs) {
     output += html.slice(cursor, ref.start);
-    output += renderArticleReferenceHtml(ref.postId, ref.showImage, resolve(ref.postId));
+    output += renderArticleReferenceHtml(
+      ref.postId,
+      ref.showImage,
+      resolve(ref.postId),
+      ref.showLabel,
+    );
     cursor = ref.end;
   }
   output += html.slice(cursor);

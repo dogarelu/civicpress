@@ -27,6 +27,7 @@ import {
   readingTimeSecondsFromHtml,
   safeHttpUrl,
   toYoutubeEmbedUrl,
+  youtubeVideoId,
 } from '@civicpress/shared';
 import type { PostDetail, PostPreviewRequest } from '@civicpress/shared';
 import { canEditPublishedPosts, canPublishPosts } from '../../common/role-access';
@@ -479,12 +480,15 @@ export class PostsService implements OnModuleInit, OnModuleDestroy {
     }));
 
     const firstPill = pills[0];
-    const authorName = data.authorName?.trim() || author?.displayName || null;
+    const authorName =
+      actor.role === Role.AUTHOR
+        ? author?.displayName || null
+        : data.authorName?.trim() || author?.displayName || null;
     const hasSubtitleBulbi = bulbi.length > 0;
 
     const sibling =
       data.siblingPostId && data.siblingPostId !== data.id
-        ? await this.loadSiblingDetail(data.siblingPostId, { publishedOnly: true })
+        ? await this.loadSiblingDetail(data.siblingPostId, { publishedOnly: false })
         : null;
 
     const detailed = applyPublicArticlePhotos(
@@ -632,6 +636,44 @@ export class PostsService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Articolul frate nu există.');
     }
     return sibling.id;
+  }
+
+  /** A draft chosen as sibling is published when the article is saved. */
+  private async publishDraftSibling(siblingPostId: string | null | undefined, actor: Actor) {
+    if (!siblingPostId || !canPublishPosts(actor.role)) return;
+    const sibling = await this.prisma.post.findFirst({
+      where: { id: siblingPostId, status: PostStatus.DRAFT, deletedAt: null },
+      select: {
+        id: true,
+        title: true,
+        excerpt: true,
+        contentHtml: true,
+        publishedAt: true,
+      },
+    });
+    if (!sibling) return;
+
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.post.update({
+        where: { id: sibling.id },
+        data: {
+          status: PostStatus.PUBLISHED,
+          publishedAt: sibling.publishedAt ?? now,
+          approvedById: actor.sub,
+        },
+      }),
+      this.prisma.revision.create({
+        data: {
+          postId: sibling.id,
+          title: sibling.title,
+          excerpt: sibling.excerpt,
+          contentHtml: sibling.contentHtml,
+          editorId: actor.sub,
+          message: 'Publicat la salvarea articolului frate',
+        },
+      }),
+    ]);
   }
 
   /** Published title, link, and hero image for in-body “Vezi și” blocks. */
@@ -783,7 +825,10 @@ export class PostsService implements OnModuleInit, OnModuleDestroy {
       where: { id: actor.sub },
       select: { displayName: true },
     });
-    const authorName = data.authorName?.trim() || uploader?.displayName || null;
+    const authorName =
+      actor.role === Role.AUTHOR
+        ? uploader?.displayName || null
+        : data.authorName?.trim() || uploader?.displayName || null;
     const publishedAt = toDateOrNull(data.publishedAt);
     const hasSubtitleBulbi = (data.bulbi ?? []).some((item) => item.label?.trim());
     const normalizedExcerpt = data.excerpt?.trim() ?? '';
@@ -821,13 +866,104 @@ export class PostsService implements OnModuleInit, OnModuleDestroy {
     await this.syncBulbi(post.id, data.bulbi ?? [], null);
     await this.syncPhotoCaptions(post.id, data.photoCaptions ?? []);
     await this.createRevision(post.id, actor.sub, 'Initial draft');
+    await this.publishDraftSibling(siblingPostId, actor);
 
     return this.getByIdAdmin(post.id, actor);
   }
 
   /**
+   * Published or draft article that already uses this video URL, either in
+   * `videoUrl` or inside the body. Watch / embed / youtu.be forms match.
+   */
+  async findByVideoUrl(rawUrl: string): Promise<{
+    id: string;
+    title: string;
+    status: PostStatus;
+    videoUrl: string;
+    categoryId: string | null;
+  } | null> {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return null;
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+
+    const keys = new Set<string>([trimmed]);
+    parsed.hash = '';
+    keys.add(parsed.toString());
+    if (isYoutubeUrl(trimmed)) keys.add(toYoutubeEmbedUrl(trimmed));
+
+    const ytId = youtubeVideoId(trimmed);
+    const or =
+      ytId && ytId.length >= 11
+        ? [
+            ...[...keys].map((url) => ({ videoUrl: url })),
+            { videoUrl: { contains: ytId } },
+            { contentHtml: { contains: ytId } },
+          ]
+        : [...[...keys].map((url) => ({ videoUrl: url })), { contentHtml: { contains: trimmed } }];
+
+    const rows = await this.prisma.post.findMany({
+      where: { deletedAt: null, OR: or },
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        videoUrl: true,
+        publishedAt: true,
+        categories: { select: { categoryId: true, isPrimary: true } },
+      },
+      take: 25,
+      orderBy: { publishedAt: 'desc' },
+    });
+    if (rows.length === 0) return null;
+
+    const statusRank = (status: PostStatus) => {
+      switch (status) {
+        case PostStatus.PUBLISHED:
+          return 0;
+        case PostStatus.DRAFT:
+          return 1;
+        case PostStatus.SCHEDULED:
+          return 2;
+        case PostStatus.IN_REVIEW:
+          return 3;
+        default:
+          return 4;
+      }
+    };
+    const onField = (videoUrl: string | null) =>
+      !!videoUrl && (keys.has(videoUrl) || (!!ytId && videoUrl.includes(ytId)));
+
+    rows.sort((a, b) => {
+      const field = Number(onField(b.videoUrl)) - Number(onField(a.videoUrl));
+      if (field !== 0) return field;
+      const status = statusRank(a.status) - statusRank(b.status);
+      if (status !== 0) return status;
+      return (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0);
+    });
+
+    const best = rows[0];
+    const playback =
+      best.videoUrl?.trim() || (isYoutubeUrl(trimmed) ? toYoutubeEmbedUrl(trimmed) : trimmed);
+    const category = best.categories.find((cat) => cat.isPrimary) ?? best.categories[0];
+    return {
+      id: best.id,
+      title: best.title,
+      status: best.status,
+      videoUrl: playback,
+      categoryId: category?.categoryId ?? null,
+    };
+  }
+
+  /**
    * Create a published video article from a layout upload / YouTube URL.
-   * Always creates a new post (no dedupe by URL). EDITOR/CHIEF_EDITOR/ADMIN only.
+   * If that URL already belongs to an article, return it instead of creating
+   * another one. EDITOR/CHIEF_EDITOR/ADMIN only.
    */
   async createFromVideo(
     data: { title: string; videoUrl: string; categoryId: string },
@@ -838,9 +974,6 @@ export class PostsService implements OnModuleInit, OnModuleDestroy {
         'Only EDITOR/CHIEF_EDITOR/ADMIN can create published video articles',
       );
     }
-
-    const title = data.title.trim();
-    if (!title) throw new BadRequestException('Title is required');
 
     const rawUrl = data.videoUrl.trim();
     let videoUrl: string;
@@ -854,6 +987,15 @@ export class PostsService implements OnModuleInit, OnModuleDestroy {
       if (err instanceof BadRequestException) throw err;
       throw new BadRequestException('Invalid video URL');
     }
+
+    const existing = await this.findByVideoUrl(videoUrl);
+    if (existing) {
+      const detail = await this.getByIdAdmin(existing.id, actor);
+      return { ...detail, reused: true as const };
+    }
+
+    const title = data.title.trim();
+    if (!title) throw new BadRequestException('Title is required');
 
     const category = await this.prisma.category.findUnique({
       where: { id: data.categoryId },
@@ -935,11 +1077,17 @@ export class PostsService implements OnModuleInit, OnModuleDestroy {
     const post = await this.prisma.post.findUnique({ where: { id } });
     if (!post || post.deletedAt) throw new NotFoundException();
 
+    let lockedAuthorName: string | null | undefined;
     if (actor.role === Role.AUTHOR) {
       if (post.authorId !== actor.sub) throw new ForbiddenException();
       if (post.status !== PostStatus.DRAFT && post.status !== PostStatus.IN_REVIEW) {
         throw new ForbiddenException('Cannot edit a post past IN_REVIEW');
       }
+      const me = await this.prisma.user.findUnique({
+        where: { id: actor.sub },
+        select: { displayName: true },
+      });
+      lockedAuthorName = me?.displayName ?? null;
     }
     // EDITORs cannot edit PUBLISHED posts directly — CHIEF_EDITOR and ADMIN can.
     if (post.status === PostStatus.PUBLISHED && !canEditPublishedPosts(actor.role)) {
@@ -981,9 +1129,11 @@ export class PostsService implements OnModuleInit, OnModuleDestroy {
         ...(data.seoTitle !== undefined ? { seoTitle: data.seoTitle } : {}),
         ...(data.seoDescription !== undefined ? { seoDescription: data.seoDescription } : {}),
         ...(slug !== undefined ? { slug } : {}),
-        ...(data.authorName !== undefined
-          ? { authorName: data.authorName?.trim() ? data.authorName.trim() : null }
-          : {}),
+        ...(lockedAuthorName !== undefined
+          ? { authorName: lockedAuthorName }
+          : data.authorName !== undefined
+            ? { authorName: data.authorName?.trim() ? data.authorName.trim() : null }
+            : {}),
         ...(data.showDate !== undefined ? { showDate: data.showDate } : {}),
         ...(data.showAuthor !== undefined ? { showAuthor: data.showAuthor } : {}),
         ...(data.showSummary !== undefined
@@ -1014,6 +1164,7 @@ export class PostsService implements OnModuleInit, OnModuleDestroy {
     }
 
     await this.createRevision(id, actor.sub, 'Updated');
+    await this.publishDraftSibling(siblingPostId, actor);
     return this.getByIdAdmin(updated.id, actor);
   }
 

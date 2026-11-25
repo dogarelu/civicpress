@@ -84,6 +84,7 @@ export default class LayoutComponent implements OnInit, AfterViewInit, OnDestroy
 
   @ViewChild('stickyHeader') stickyHeader?: ElementRef<HTMLElement>;
   private headerResizeObserver?: ResizeObserver;
+  private removeTouchClick?: () => void;
 
   private load$ = injectLoad<LayoutLoad>();
   private load = toSignal(this.load$);
@@ -116,6 +117,7 @@ export default class LayoutComponent implements OnInit, AfterViewInit, OnDestroy
 
     if (isPlatformBrowser(this.platformId)) {
       this.scrollRestore.start();
+      this.armTouchClick();
       if (!this.router.url.startsWith('/preview')) {
         this.analytics.start();
       }
@@ -133,7 +135,65 @@ export default class LayoutComponent implements OnInit, AfterViewInit, OnDestroy
 
   ngOnDestroy(): void {
     this.headerResizeObserver?.disconnect();
+    this.removeTouchClick?.();
     this.analytics.stop();
+  }
+
+  /**
+   * Phones apply :hover on the first tap and skip the click, so a story title
+   * turns red and a category link highlights, but the page never changes.
+   * If no click arrives after a still tap, fire one.
+   */
+  private armTouchClick(): void {
+    const doc = this.document;
+    let startX = 0;
+    let startY = 0;
+    let moved = false;
+
+    const onStart = (event: TouchEvent) => {
+      const touch = event.changedTouches[0];
+      if (!touch) return;
+      startX = touch.clientX;
+      startY = touch.clientY;
+      moved = false;
+    };
+    const onMove = (event: TouchEvent) => {
+      const touch = event.changedTouches[0];
+      if (!touch) return;
+      if (Math.abs(touch.clientX - startX) > 12 || Math.abs(touch.clientY - startY) > 12) {
+        moved = true;
+      }
+    };
+    const onEnd = (event: TouchEvent) => {
+      if (moved) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const link = target.closest('a[href]');
+      if (!(link instanceof HTMLAnchorElement)) return;
+      if (link.target === '_blank' || link.hasAttribute('download')) return;
+      const href = link.getAttribute('href') ?? '';
+      if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+
+      let sawClick = false;
+      const mark = () => {
+        sawClick = true;
+      };
+      link.addEventListener('click', mark, { capture: true, once: true });
+      window.setTimeout(() => {
+        if (sawClick) return;
+        link.removeEventListener('click', mark, { capture: true });
+        link.click();
+      }, 400);
+    };
+
+    doc.addEventListener('touchstart', onStart, { passive: true });
+    doc.addEventListener('touchmove', onMove, { passive: true });
+    doc.addEventListener('touchend', onEnd, { passive: true });
+    this.removeTouchClick = () => {
+      doc.removeEventListener('touchstart', onStart);
+      doc.removeEventListener('touchmove', onMove);
+      doc.removeEventListener('touchend', onEnd);
+    };
   }
 
   private syncStickyHeaderHeight(): void {

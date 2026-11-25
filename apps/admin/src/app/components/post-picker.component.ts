@@ -11,6 +11,7 @@ import {
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { forkJoin } from 'rxjs';
 import { ApiService } from '../services/api.service';
 import type { AdminPostSummary } from '@civicpress/shared';
 
@@ -19,6 +20,8 @@ export interface PickedPost {
   title: string;
   publishedAt?: string | null;
   authorDisplayName?: string | null;
+  status?: string;
+  primaryCategoryId?: string | null;
 }
 
 @Component({
@@ -34,6 +37,9 @@ export interface PickedPost {
           <div class="flex items-start gap-2">
             <div class="flex-1 min-w-0">
               <div class="truncate font-medium text-gray-800">{{ value.title }}</div>
+              @if (value.status === 'DRAFT') {
+                <div class="mt-1 text-xs text-amber-700">Ciornă — se publică la salvare</div>
+              }
               @if (value.authorDisplayName || value.publishedAt) {
                 <div class="mt-1 text-xs text-gray-500">
                   @if (value.authorDisplayName) {
@@ -89,6 +95,12 @@ export interface PickedPost {
               >
                 <div class="text-sm font-medium text-gray-800 line-clamp-2">{{ post.title }}</div>
                 <div class="text-xs text-gray-400 mt-0.5">
+                  @if (post.status === 'DRAFT') {
+                    <span class="text-amber-700">Ciornă</span>
+                  }
+                  @if (post.status === 'DRAFT' && post.primaryCategory) {
+                    <span class="mx-1">•</span>
+                  }
                   @if (post.primaryCategory) {
                     <span>{{ post.primaryCategory.name }}</span>
                   }
@@ -131,6 +143,8 @@ export class PostPickerComponent implements OnDestroy {
   @Input() label = 'Articol';
   /** Keep search results in the page flow so they don't cover controls below. */
   @Input() inline = false;
+  /** Also search draft articles. Used by the video module. */
+  @Input() includeDrafts = false;
   @Input() value: PickedPost | null = null;
   @Output() selected = new EventEmitter<PickedPost | null>();
 
@@ -143,6 +157,7 @@ export class PostPickerComponent implements OnDestroy {
   open = signal(false);
 
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private searchGen = 0;
 
   @HostListener('document:click', ['$event'])
   onDocumentClick(e: Event) {
@@ -164,16 +179,40 @@ export class PostPickerComponent implements OnDestroy {
       return;
     }
     this.loading.set(true);
+    const gen = ++this.searchGen;
     this.debounceTimer = setTimeout(() => {
-      this.api.getPosts({ search: val, status: 'PUBLISHED', perPage: 10 }).subscribe({
-        next: (res) => {
-          this.results.set(res.posts);
-          this.open.set(true);
-          this.loading.set(false);
+      const apply = (posts: AdminPostSummary[]) => {
+        if (gen !== this.searchGen) return;
+        this.results.set(posts);
+        this.open.set(true);
+        this.loading.set(false);
+      };
+      const fail = () => {
+        if (gen !== this.searchGen) return;
+        this.loading.set(false);
+      };
+      if (!this.includeDrafts) {
+        this.api.getPosts({ search: val, status: 'PUBLISHED', perPage: 10 }).subscribe({
+          next: (res) => apply(res.posts),
+          error: fail,
+        });
+        return;
+      }
+      forkJoin({
+        drafts: this.api.getPosts({ search: val, status: 'DRAFT', perPage: 8 }),
+        published: this.api.getPosts({ search: val, status: 'PUBLISHED', perPage: 8 }),
+      }).subscribe({
+        next: ({ drafts, published }) => {
+          const seen = new Set<string>();
+          const merged: AdminPostSummary[] = [];
+          for (const post of [...drafts.posts, ...published.posts]) {
+            if (seen.has(post.id)) continue;
+            seen.add(post.id);
+            merged.push(post);
+          }
+          apply(merged);
         },
-        error: () => {
-          this.loading.set(false);
-        },
+        error: fail,
       });
     }, 300);
   }
@@ -187,6 +226,8 @@ export class PostPickerComponent implements OnDestroy {
       title: post.title,
       publishedAt: post.publishedAt,
       authorDisplayName: post.authorName ?? post.author?.displayName ?? null,
+      status: post.status,
+      primaryCategoryId: post.primaryCategory?.id ?? null,
     });
   }
 

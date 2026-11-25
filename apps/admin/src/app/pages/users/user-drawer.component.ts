@@ -201,6 +201,17 @@ function generatePassword(): string {
                   }
                 }
               </div>
+
+              @if (!isSelf()) {
+                <button
+                  type="button"
+                  (click)="deleteUser()"
+                  [disabled]="deleting()"
+                  class="w-full py-2 rounded-lg text-sm font-medium text-red-700 border border-red-200 hover:bg-red-50 disabled:opacity-60"
+                >
+                  {{ deleting() ? 'Se șterge...' : 'Șterge cont' }}
+                </button>
+              }
             </div>
           }
         }
@@ -234,6 +245,11 @@ function generatePassword(): string {
               </select>
               @if (isSelf()) {
                 <p class="text-xs text-gray-400 mt-1">Nu îți poți schimba propriul rol.</p>
+              }
+              @if (editRole === 'AUTHOR') {
+                <p class="text-xs text-gray-400 mt-1">
+                  Numele afișat este pseudonimul de pe articole. Autorul nu îl poate schimba.
+                </p>
               }
             </div>
 
@@ -449,6 +465,7 @@ export class UserDrawerComponent implements OnInit, OnChanges {
   loadingLogs = signal(false);
 
   saving = signal(false);
+  deleting = signal(false);
 
   // Edit fields
   editDisplayName = '';
@@ -610,6 +627,27 @@ export class UserDrawerComponent implements OnInit, OnChanges {
 
   finishCreate() {
     this.saved.emit();
+  }
+
+  deleteUser() {
+    const user = this.userDetail();
+    if (!user || this.isSelf() || this.deleting()) return;
+    const confirmed = window.confirm(
+      `Ștergi contul „${user.displayName}”? Articolele rămân publicate, dar nu mai sunt legate de acest cont.`,
+    );
+    if (!confirmed) return;
+    this.deleting.set(true);
+    this.api.deleteUser(user.id).subscribe({
+      next: () => {
+        this.toast.success('Cont șters');
+        this.deleting.set(false);
+        this.saved.emit();
+      },
+      error: (e) => {
+        this.toast.error(e?.error?.message || 'Eroare la ștergere');
+        this.deleting.set(false);
+      },
+    });
   }
 
   close() {

@@ -351,8 +351,8 @@ import { SocialLinksComponent } from './social-links.component';
         </div>
 
         @if (mobileRowItems.length) {
-          <div class="border-t border-gray-400 relative">
-            <nav class="cp-cat-scroll overflow-x-auto scrollbar-none" aria-label="Rând categorii">
+          <div class="border-t border-gray-400">
+            <nav class="cp-cat-scroll scrollbar-none" aria-label="Rând categorii">
               <ul class="flex items-center gap-0 px-2 min-w-min">
                 @for (item of mobileRowItems; track item.id) {
                   <li class="relative flex items-center flex-shrink-0">
@@ -394,12 +394,9 @@ import { SocialLinksComponent } from './social-links.component';
             </nav>
 
             @if (mobileRowOpenChildrenId; as openId) {
-              <div class="fixed inset-0 z-30" (click)="closeMobileRowChildren()"></div>
               @for (item of mobileRowItems; track item.id) {
                 @if (item.id === openId && item.children?.length) {
-                  <ul
-                    class="absolute left-2 right-2 top-full z-40 mt-0 max-h-[60vh] overflow-y-auto rounded-sm border border-gray-200 bg-white py-1 shadow-lg"
-                  >
+                  <ul class="max-h-[60vh] overflow-y-auto border-t border-gray-200 bg-gray-50 py-1">
                     @for (child of item.children; track child.id) {
                       <li>
                         <a
@@ -563,7 +560,14 @@ import { SocialLinksComponent } from './social-links.component';
       }
 
       .cp-cat-scroll {
+        overflow-x: auto;
+        overflow-y: hidden;
         touch-action: pan-x;
+      }
+
+      .cp-cat-scroll a,
+      .cp-cat-scroll button {
+        touch-action: manipulation;
       }
 
       .scrollbar-none {
@@ -805,7 +809,7 @@ export class HeaderLogoComponent {
     this.closeMenus();
   }
 
-  /** Taps outside the header close menus. The sticky header is its own layer on phones, so a full-screen backdrop would not cover the page. */
+  /** Taps outside the header close menus. */
   @HostListener('document:click', ['$event'])
   onDocumentClick(event: Event) {
     const target = event.target;

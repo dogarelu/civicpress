@@ -1,4 +1,4 @@
-import { Controller, Get, Patch, Post, Body, Query, Param } from '@nestjs/common';
+import { Controller, Delete, Get, Patch, Post, Body, Query, Param } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CurrentUser } from '../../common/current-user.decorator';
 import { Roles } from '../../common/roles.decorator';
@@ -64,6 +64,12 @@ export class UsersController {
     @CurrentUser() user: JwtPayload,
   ) {
     return this.users.adminUpdate(id, body, user.sub);
+  }
+
+  @Delete('users/:id')
+  @Roles(Role.ADMIN)
+  remove(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
+    return this.users.adminDelete(id, user.sub);
   }
 
   @Post('users/invite')
