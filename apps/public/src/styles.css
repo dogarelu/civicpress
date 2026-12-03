@@ -24,7 +24,7 @@
   --article-title-font-weight: 700;
   --article-content-font-size: 17px;
   --article-content-font-weight: 400;
-  --article-content-line-height: 1.7;
+  --article-content-line-height: 1.4;
   --pill-font-size: 12px;
   --pill-bg-opacity: 1;
   --pill-top: 0.5rem;
@@ -730,15 +730,15 @@ img {
 
 .article-content .cp-social-embed {
   display: block;
-  width: min(550px, 100%);
-  max-width: 100%;
-  margin: 1.25rem auto;
+  width: min(550px, 100%) !important;
+  max-width: 550px !important;
+  margin: 1.25rem auto !important;
   clear: both;
 }
 
 .article-content .cp-social-embed iframe {
   display: block;
-  width: 100% !important;
+  width: 550px !important;
   max-width: 100% !important;
   height: 480px;
   margin: 0 !important;
@@ -772,13 +772,13 @@ img {
 }
 
 .article-content p {
-  line-height: var(--article-content-line-height, 1.7);
+  line-height: var(--article-content-line-height, 1.4);
   margin-bottom: 1rem;
 }
 
 .article-content li {
   display: list-item;
-  line-height: var(--article-content-line-height, 1.7);
+  line-height: var(--article-content-line-height, 1.4);
 }
 
 .article-content li > p {

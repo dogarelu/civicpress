@@ -397,7 +397,7 @@ const ARTICLE_MAIN_CONTENT_DEFAULT: ModuleTypographyStyle = {
   fontSize: 17,
   fontWeight: 400,
   color: '#1f2937',
-  lineHeight: 1.7,
+  lineHeight: 1.4,
 };
 
 const LIST_SUMMARY_DEFAULT: ModuleTypographyStyle = {

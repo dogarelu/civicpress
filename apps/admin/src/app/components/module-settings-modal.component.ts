@@ -105,7 +105,7 @@ const LINE_HEIGHT_OPTIONS = [
   { value: 2.4, label: '2.4' },
 ] as const;
 
-const DEFAULT_CONTENT_LINE_HEIGHT = 1.7;
+const DEFAULT_CONTENT_LINE_HEIGHT = 1.4;
 
 const DEFAULT_STYLES: Record<TypographyRoleKey, ModuleTypographyStyle> = {
   title: { fontSize: 20, fontWeight: 700, color: '#374151' },

@@ -159,7 +159,6 @@ function parseFacebookPost(url: URL): SocialPostEmbed | null {
     width: EMBED_WIDTH,
     locale: 'ro_RO',
   });
-  if (kind === 'post') params.set('adapt_container_width', 'true');
   const plugin = kind === 'video' ? 'video' : 'post';
   return {
     provider: 'facebook',

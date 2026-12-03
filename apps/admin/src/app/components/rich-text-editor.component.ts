@@ -40,7 +40,7 @@ const ArticleImage = Image.extend({
     return {
       ...this.parent?.(),
       size: {
-        default: 'full',
+        default: 'medium',
         parseHTML: (element) => parseArticlePhotoSize(element.getAttribute('data-size')),
         renderHTML: (attributes) => {
           const size = parseArticlePhotoSize(attributes['size'] as string | undefined);
@@ -179,13 +179,17 @@ const ArticleSocialEmbed = Node.create({
     if (!embed) return ['p', {}, String(node.attrs['url'] ?? '')];
     return [
       'div',
-      mergeAttributes(HTMLAttributes, { class: 'cp-social-embed not-prose' }),
+      mergeAttributes(HTMLAttributes, {
+        class: 'cp-social-embed not-prose',
+        style: 'width:min(550px,100%);max-width:550px;margin-left:auto;margin-right:auto',
+      }),
       [
         'iframe',
         {
           src: embed.embedUrl,
           title: embed.provider === 'facebook' ? 'Postare Facebook' : 'Postare X',
           width: '550',
+          style: 'width:550px;max-width:100%',
           height: '480',
           loading: 'lazy',
           frameborder: '0',
@@ -682,6 +686,10 @@ const TextColor = Mark.create({
       }
       .tiptap-editor ::ng-deep .ProseMirror p {
         margin: 0;
+        line-height: 1.4;
+      }
+      .tiptap-editor ::ng-deep .ProseMirror li {
+        line-height: 1.4;
       }
       .tiptap-editor ::ng-deep .ProseMirror img {
         max-width: 100%;
@@ -766,13 +774,14 @@ const TextColor = Mark.create({
         outline: 2px solid #b91c1c;
       }
       .tiptap-editor ::ng-deep .ProseMirror .cp-social-embed {
-        width: min(550px, 100%);
-        max-width: 100%;
-        margin: 1rem auto;
+        width: min(550px, 100%) !important;
+        max-width: 550px !important;
+        margin: 1rem auto !important;
         clear: both;
       }
       .tiptap-editor ::ng-deep .ProseMirror .cp-social-embed iframe {
-        width: 100%;
+        width: 550px !important;
+        max-width: 100% !important;
         height: 480px;
         border: 0;
         display: block;
@@ -2291,7 +2300,7 @@ export class RichTextEditorComponent implements AfterViewInit, OnDestroy, OnChan
       next: (media) => {
         this.editor?.chain().focus().setImage({ src: media.url }).run();
         this.selectImageBySrc(media.url);
-        this.applyImageAttrs({ size: 'full', align: 'center' });
+        this.applyImageAttrs({ size: 'medium', align: 'center' });
         this.uploadingImage = false;
         this.toast.success('Imagine încărcată — alege mărimea din bara de deasupra textului');
       },
