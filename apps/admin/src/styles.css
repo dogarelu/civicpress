@@ -98,14 +98,14 @@ body {
 }
 
 .tiptap-editor .ProseMirror .cp-social-embed {
-  width: min(550px, 100%) !important;
-  max-width: 550px !important;
+  width: min(400px, 70%) !important;
+  max-width: 400px !important;
   margin: 1rem auto !important;
   clear: both;
 }
 
 .tiptap-editor .ProseMirror .cp-social-embed iframe {
-  width: 550px !important;
+  width: 100% !important;
   max-width: 100% !important;
   height: 480px;
   border: 0;

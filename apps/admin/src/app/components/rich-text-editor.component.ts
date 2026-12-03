@@ -174,6 +174,42 @@ const ArticleSocialEmbed = Node.create({
       },
     ];
   },
+  addNodeView() {
+    return ({ node }) => {
+      const embed = parseSocialPostUrl(String(node.attrs['url'] ?? ''));
+      const dom = document.createElement('div');
+      dom.className = 'cp-social-embed not-prose';
+      dom.setAttribute('contenteditable', 'false');
+      if (!embed) {
+        dom.textContent = String(node.attrs['url'] ?? '');
+        return { dom };
+      }
+      dom.dataset['url'] = embed.url;
+      dom.dataset['provider'] = embed.provider;
+      const frame = document.createElement('iframe');
+      const src = new URL(embed.embedUrl);
+      if (embed.provider === 'facebook') src.searchParams.set('width', '400');
+      frame.src = src.toString();
+      frame.title = embed.provider === 'facebook' ? 'Postare Facebook' : 'Postare X';
+      frame.width = '400';
+      frame.height = '480';
+      frame.setAttribute('loading', 'lazy');
+      frame.setAttribute('frameborder', '0');
+      frame.setAttribute('scrolling', 'no');
+      frame.setAttribute('allowfullscreen', 'true');
+      frame.setAttribute(
+        'allow',
+        'autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share; fullscreen',
+      );
+      dom.appendChild(frame);
+      return {
+        dom,
+        update(updated) {
+          return updated.attrs['url'] === node.attrs['url'];
+        },
+      };
+    };
+  },
   renderHTML({ HTMLAttributes, node }) {
     const embed = parseSocialPostUrl(String(node.attrs['url'] ?? ''));
     if (!embed) return ['p', {}, String(node.attrs['url'] ?? '')];
@@ -774,13 +810,13 @@ const TextColor = Mark.create({
         outline: 2px solid #b91c1c;
       }
       .tiptap-editor ::ng-deep .ProseMirror .cp-social-embed {
-        width: min(550px, 100%) !important;
-        max-width: 550px !important;
+        width: min(400px, 70%) !important;
+        max-width: 400px !important;
         margin: 1rem auto !important;
         clear: both;
       }
       .tiptap-editor ::ng-deep .ProseMirror .cp-social-embed iframe {
-        width: 550px !important;
+        width: 100% !important;
         max-width: 100% !important;
         height: 480px;
         border: 0;
