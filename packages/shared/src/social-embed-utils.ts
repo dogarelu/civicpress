@@ -233,12 +233,21 @@ export function isSocialEmbedOrigin(origin: string): boolean {
   );
 }
 
+function heightFromResizeQuery(payload: string): number | null {
+  if (!payload.includes('type=resize') || !payload.includes('height=')) return null;
+  const params = new URLSearchParams(payload);
+  if (params.get('type') !== 'resize') return null;
+  return readHeight(params.get('height'));
+}
+
 /** Height reported by an official X or Facebook embed iframe, or null. */
 export function socialEmbedHeightFromMessage(origin: string, data: unknown): number | null {
   if (!isSocialEmbedOrigin(origin)) return null;
   let payload = data;
   if (typeof payload === 'string') {
     const trimmed = payload.trim();
+    const fromQuery = heightFromResizeQuery(trimmed);
+    if (fromQuery != null) return fromQuery;
     if (!trimmed.startsWith('{')) return null;
     try {
       payload = JSON.parse(trimmed) as unknown;
@@ -342,10 +351,85 @@ export function installSocialEmbedResize(target: unknown): () => void {
     }
   };
 
+  const armFacebookFrames = () => {
+    const frames = host.document?.querySelectorAll?.('.cp-social-embed iframe');
+    if (!frames) return;
+    for (let i = 0; i < frames.length; i++) armFacebookEmbed(frames[i], target);
+  };
+
   flagged[RESIZE_FLAG] = true;
   host.addEventListener('message', onMessage);
+  armFacebookFrames();
+  const Observer = (
+    target as {
+      MutationObserver?: new (cb: () => void) => {
+        observe: (node: unknown, opts: unknown) => void;
+        disconnect: () => void;
+      };
+    }
+  ).MutationObserver;
+  const root = (target as { document?: { documentElement?: unknown } }).document?.documentElement;
+  const observer = Observer && root ? new Observer(armFacebookFrames) : null;
+  observer?.observe(root, { childList: true, subtree: true });
   return () => {
     host.removeEventListener?.('message', onMessage);
+    observer?.disconnect();
     delete flagged[RESIZE_FLAG];
   };
+}
+
+const FACEBOOK_CHANNEL_FLAG = 'data-cp-fb-channel';
+
+/**
+ * A plain plugin iframe never tells the parent how tall the post is, so the
+ * card stays at the fallback height and the rest is clipped. Adding Facebook's
+ * channel makes the plugin post `type=resize&height=…`.
+ */
+function armFacebookEmbed(frame: unknown, page: unknown): void {
+  const node = frame as {
+    getAttribute?: (name: string) => string | null;
+    setAttribute?: (name: string, value: string) => void;
+    src?: string;
+  };
+  if (!node.getAttribute || !node.setAttribute) return;
+  if (node.getAttribute(FACEBOOK_CHANNEL_FLAG) === '1') return;
+  const raw = node.getAttribute('src') || node.src || '';
+  if (!raw.includes('facebook.com/plugins/')) return;
+  let current: URL;
+  try {
+    current = new URL(raw);
+  } catch {
+    return;
+  }
+  const href = current.searchParams.get('href');
+  if (!href) return;
+  const location = (page as { location?: { hostname?: string; origin?: string } }).location;
+  const hostname = location?.hostname;
+  const origin = location?.origin;
+  if (!hostname || !origin) return;
+  const name = `f${Math.random().toString(16).slice(2)}`;
+  const cb = `f${Math.random().toString(16).slice(2)}`;
+  const hash = [
+    `cb=${cb}`,
+    `domain=${hostname}`,
+    'is_canvas=false',
+    `origin=${encodeURIComponent(`${origin}/${name}`)}`,
+    'relation=parent.parent',
+  ].join('&');
+  const channel = `https://staticxx.facebook.com/x/connect/xd_arbiter/?version=46#${hash}`;
+  const plugin = current.pathname.includes('video.php') ? 'video' : 'post';
+  const width = current.searchParams.get('width') || String(FACEBOOK_EMBED_WIDTH);
+  const next = new URL(`https://www.facebook.com/v21.0/plugins/${plugin}.php`);
+  next.searchParams.set('app_id', '');
+  next.searchParams.set('channel', channel);
+  next.searchParams.set('container_width', width);
+  next.searchParams.set('href', href);
+  next.searchParams.set('locale', current.searchParams.get('locale') || 'ro_RO');
+  next.searchParams.set('sdk', 'joey');
+  const showText = current.searchParams.get('show_text');
+  if (showText) next.searchParams.set('show_text', showText);
+  next.searchParams.set('width', width);
+  node.setAttribute(FACEBOOK_CHANNEL_FLAG, '1');
+  node.setAttribute('name', name);
+  node.src = next.toString();
 }
