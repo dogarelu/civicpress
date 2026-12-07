@@ -747,6 +747,16 @@ img {
   background: #fff;
 }
 
+/* Keep in sync with FACEBOOK_EMBED_WIDTH in social-embed-utils.ts */
+.article-content .cp-social-embed[data-provider='facebook'] {
+  width: min(500px, 100%) !important;
+  max-width: 500px !important;
+}
+
+.article-content .cp-social-embed[data-provider='facebook'] iframe {
+  width: 500px !important;
+}
+
 .cp-article-photo-caption {
   display: block;
   margin-top: 0.4rem;

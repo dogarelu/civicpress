@@ -1,6 +1,6 @@
 import { Component, computed, inject, input } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
-import { DomSanitizer } from '@angular/platform-browser';
+import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
 import { RouterModule } from '@angular/router';
 
 import { BreadcrumbComponent } from './breadcrumb.component';
@@ -23,6 +23,7 @@ import {
   buildSummaryDisplayCss,
   combineInlineStyles,
   hasPostSubtitle,
+  applyFacebookEmbedWidth,
   headlineHref,
 } from '@civicpress/shared';
 
@@ -439,6 +440,11 @@ import {
 export class ArticlePageViewComponent {
   private siteSettings = inject(SiteSettingsService);
   private sanitizer = inject(DomSanitizer);
+  /**
+   * SafeHtml is compared by identity. A fresh wrapper on every pass rewrites
+   * innerHTML, and the header clock ticks once a second, so embeds reload and flicker.
+   */
+  private articleHtmlCache = new WeakMap<PostDetail, { html: string; safe: SafeHtml }>();
   post = input.required<PostDetail>();
   siblingArticle = computed(() => {
     const sibling = this.post().sibling;
@@ -480,8 +486,13 @@ export class ArticlePageViewComponent {
     return `${window.location.origin}${path}`;
   }
 
-  articleHtml(article: PostDetail) {
-    return this.sanitizer.bypassSecurityTrustHtml(article.contentHtml ?? '');
+  articleHtml(article: PostDetail): SafeHtml {
+    const html = article.contentHtml ?? '';
+    const cached = this.articleHtmlCache.get(article);
+    if (cached?.html === html) return cached.safe;
+    const safe = this.sanitizer.bypassSecurityTrustHtml(applyFacebookEmbedWidth(html));
+    this.articleHtmlCache.set(article, { html, safe });
+    return safe;
   }
 
   heroCaption(article: PostDetail): string | null {

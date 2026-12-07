@@ -8,7 +8,9 @@ export interface SocialPostEmbed {
   embedUrl: string;
 }
 
-const EMBED_WIDTH = '550';
+/** Rendered width of a Facebook post plugin. Public CSS uses the same value. */
+export const FACEBOOK_EMBED_WIDTH = 500;
+const EMBED_WIDTH = String(FACEBOOK_EMBED_WIDTH);
 const MIN_EMBED_HEIGHT = 120;
 const MAX_EMBED_HEIGHT = 3000;
 
@@ -260,6 +262,39 @@ export function socialEmbedHeightFromMessage(origin: string, data: unknown): num
   const type = String(record['type'] ?? record['event'] ?? record['action'] ?? '');
   if (type === 'resize') return readHeight(record['height']);
   return null;
+}
+
+function withPluginWidth(src: string, width: string): string {
+  const encoded = src.includes('&amp;');
+  const raw = encoded ? src.replace(/&amp;/g, '&') : src;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return src;
+  }
+  if (url.searchParams.get('width') === width) return src;
+  url.searchParams.set('width', width);
+  const next = url.toString();
+  return encoded ? next.replace(/&/g, '&amp;') : next;
+}
+
+/**
+ * Facebook lays the post out at the `width` query param. Already published
+ * articles keep the width they were saved with, so display rewrites it.
+ */
+export function applyFacebookEmbedWidth(html: string, width = FACEBOOK_EMBED_WIDTH): string {
+  if (!html.includes('facebook.com/plugins/')) return html;
+  const px = String(width);
+  return html.replace(/<iframe\b[^>]*>/gi, (tag) => {
+    if (!/facebook\.com\/plugins\/(?:post|video)\.php/i.test(tag)) return tag;
+    return tag
+      .replace(/https:\/\/www\.facebook\.com\/plugins\/(?:post|video)\.php\?[^"']*/i, (src) =>
+        withPluginWidth(src, px),
+      )
+      .replace(/\bwidth="[^"]*"/i, `width="${px}"`)
+      .replace(/width:\s*\d+px/i, `width:${px}px`);
+  });
 }
 
 const RESIZE_FLAG = '__cpSocialEmbedResize';

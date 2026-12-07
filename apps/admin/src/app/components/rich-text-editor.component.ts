@@ -23,6 +23,7 @@ import {
   isYoutubeUrl,
   parseArticlePhotoAlign,
   parseArticlePhotoSize,
+  FACEBOOK_EMBED_WIDTH,
   parseSocialPostUrl,
   toYoutubeEmbedUrl,
   type ArticlePhotoAlign,
@@ -213,19 +214,20 @@ const ArticleSocialEmbed = Node.create({
   renderHTML({ HTMLAttributes, node }) {
     const embed = parseSocialPostUrl(String(node.attrs['url'] ?? ''));
     if (!embed) return ['p', {}, String(node.attrs['url'] ?? '')];
+    const frameWidth = embed.provider === 'facebook' ? String(FACEBOOK_EMBED_WIDTH) : '550';
     return [
       'div',
       mergeAttributes(HTMLAttributes, {
         class: 'cp-social-embed not-prose',
-        style: 'width:min(550px,100%);max-width:550px;margin-left:auto;margin-right:auto',
+        style: `width:min(${frameWidth}px,100%);max-width:${frameWidth}px;margin-left:auto;margin-right:auto`,
       }),
       [
         'iframe',
         {
           src: embed.embedUrl,
           title: embed.provider === 'facebook' ? 'Postare Facebook' : 'Postare X',
-          width: '550',
-          style: 'width:550px;max-width:100%',
+          width: frameWidth,
+          style: `width:${frameWidth}px;max-width:100%`,
           height: '480',
           loading: 'lazy',
           frameborder: '0',
