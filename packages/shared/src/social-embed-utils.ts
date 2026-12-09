@@ -8,7 +8,7 @@ export interface SocialPostEmbed {
   embedUrl: string;
 }
 
-/** Rendered width of a Facebook post plugin. Public CSS uses the same value. */
+/** Fallback plugin width before the article column is measured. Display size is 40%, like a small photo. */
 export const FACEBOOK_EMBED_WIDTH = 500;
 const EMBED_WIDTH = String(FACEBOOK_EMBED_WIDTH);
 const MIN_EMBED_HEIGHT = 120;
@@ -418,7 +418,12 @@ function armFacebookEmbed(frame: unknown, page: unknown): void {
   ].join('&');
   const channel = `https://staticxx.facebook.com/x/connect/xd_arbiter/?version=46#${hash}`;
   const plugin = current.pathname.includes('video.php') ? 'video' : 'post';
-  const width = current.searchParams.get('width') || String(FACEBOOK_EMBED_WIDTH);
+  const parent = (node as { parentElement?: { clientWidth?: number } }).parentElement;
+  const measured = Math.round(parent?.clientWidth ?? 0);
+  // The box is 40% of the column, matching a small article photo. Wait until that
+  // width is known so Facebook lays the card out at the same size.
+  if (measured < 80) return;
+  const width = String(measured);
   const next = new URL(`https://www.facebook.com/v21.0/plugins/${plugin}.php`);
   next.searchParams.set('app_id', '');
   next.searchParams.set('channel', channel);

@@ -98,8 +98,8 @@ body {
 }
 
 .tiptap-editor .ProseMirror .cp-social-embed {
-  width: min(400px, 70%) !important;
-  max-width: 400px !important;
+  width: 40% !important;
+  max-width: 40% !important;
   margin: 1rem auto !important;
   clear: both;
 }

@@ -23,7 +23,6 @@ import {
   isYoutubeUrl,
   parseArticlePhotoAlign,
   parseArticlePhotoSize,
-  FACEBOOK_EMBED_WIDTH,
   parseSocialPostUrl,
   toYoutubeEmbedUrl,
   type ArticlePhotoAlign,
@@ -189,11 +188,23 @@ const ArticleSocialEmbed = Node.create({
       dom.dataset['provider'] = embed.provider;
       const frame = document.createElement('iframe');
       const src = new URL(embed.embedUrl);
-      if (embed.provider === 'facebook') src.searchParams.set('width', '400');
       frame.src = src.toString();
       frame.title = embed.provider === 'facebook' ? 'Postare Facebook' : 'Postare X';
-      frame.width = '400';
+      frame.style.width = '100%';
+      frame.style.maxWidth = '100%';
       frame.height = '480';
+      if (embed.provider === 'facebook') {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            const width = Math.round(dom.clientWidth);
+            if (width < 80) return;
+            const next = new URL(frame.src);
+            if (next.searchParams.get('width') === String(width)) return;
+            next.searchParams.set('width', String(width));
+            frame.src = next.toString();
+          });
+        });
+      }
       frame.setAttribute('loading', 'lazy');
       frame.setAttribute('frameborder', '0');
       frame.setAttribute('scrolling', 'no');
@@ -214,20 +225,18 @@ const ArticleSocialEmbed = Node.create({
   renderHTML({ HTMLAttributes, node }) {
     const embed = parseSocialPostUrl(String(node.attrs['url'] ?? ''));
     if (!embed) return ['p', {}, String(node.attrs['url'] ?? '')];
-    const frameWidth = embed.provider === 'facebook' ? String(FACEBOOK_EMBED_WIDTH) : '550';
     return [
       'div',
       mergeAttributes(HTMLAttributes, {
         class: 'cp-social-embed not-prose',
-        style: `width:min(${frameWidth}px,100%);max-width:${frameWidth}px;margin-left:auto;margin-right:auto`,
+        style: 'width:40%;max-width:40%;margin-left:auto;margin-right:auto',
       }),
       [
         'iframe',
         {
           src: embed.embedUrl,
           title: embed.provider === 'facebook' ? 'Postare Facebook' : 'Postare X',
-          width: frameWidth,
-          style: `width:${frameWidth}px;max-width:100%`,
+          style: 'width:100%;max-width:100%',
           height: '480',
           loading: 'lazy',
           frameborder: '0',
@@ -812,8 +821,8 @@ const TextColor = Mark.create({
         outline: 2px solid #b91c1c;
       }
       .tiptap-editor ::ng-deep .ProseMirror .cp-social-embed {
-        width: min(400px, 70%) !important;
-        max-width: 400px !important;
+        width: 40% !important;
+        max-width: 40% !important;
         margin: 1rem auto !important;
         clear: both;
       }

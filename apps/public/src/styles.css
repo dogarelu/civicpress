@@ -728,33 +728,24 @@ img {
   margin: 0.4rem 0 0;
 }
 
+/* Same width as a small article photo (40% of the column). */
 .article-content .cp-social-embed {
   display: block;
-  width: min(550px, 100%) !important;
-  max-width: 550px !important;
+  width: 40% !important;
+  max-width: 40% !important;
   margin: 1.25rem auto !important;
   clear: both;
 }
 
 .article-content .cp-social-embed iframe {
   display: block;
-  width: 550px !important;
+  width: 100% !important;
   max-width: 100% !important;
   height: 480px;
   margin: 0 !important;
   border: 0 !important;
   border-radius: 0 !important;
   background: #fff;
-}
-
-/* Keep in sync with FACEBOOK_EMBED_WIDTH in social-embed-utils.ts */
-.article-content .cp-social-embed[data-provider='facebook'] {
-  width: min(500px, 100%) !important;
-  max-width: 500px !important;
-}
-
-.article-content .cp-social-embed[data-provider='facebook'] iframe {
-  width: 500px !important;
 }
 
 .cp-article-photo-caption {
